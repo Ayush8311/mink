@@ -288,6 +288,14 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
                 Modifier.align(Alignment.BottomCenter),
             ) { id -> selectOrTop(vm, id, currentTab, states, scope) }
         }
+        // Content scrolls under a near-opaque status-bar scrim, never behind the clock.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(systemInsets.calculateTopPadding())
+                .background(colors.bg.copy(alpha = 0.97f)),
+        )
         // Quiet status line (offline, sync problems) under the status bar.
         AnimatedVisibility(
             bannerText != null,
