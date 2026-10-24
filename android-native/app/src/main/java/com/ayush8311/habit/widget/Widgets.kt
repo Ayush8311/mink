@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +70,9 @@ import com.ayush8311.habit.ui.theme.LightColors
 import com.ayush8311.habit.ui.theme.MinkColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -124,32 +129,52 @@ class TaskWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        val data = load(context, widgetId)
-        provideContent { TaskWidgetContent(data, widgetId) }
+        val initial = load(context, widgetId)
+        val updates = observe(context, widgetId)
+        // The widget session stays alive between updates, so it follows the data
+        // (Room flows) instead of a snapshot taken when it started.
+        provideContent {
+            val data by updates.collectAsState(initial)
+            TaskWidgetContent(data, widgetId)
+        }
     }
 
     companion object {
-        suspend fun load(context: Context, widgetId: Int): TaskWidgetData {
-            val c = container(context)
-            c.ready()
-            val config = c.db.widgets().config(widgetId) ?: WidgetConfigEntity(widgetId, "tasks", "today", null)
+        private fun build(context: Context, widgetId: Int, config: WidgetConfigEntity?, lists: List<com.ayush8311.habit.domain.TaskList>, all: List<TaskItem>, hidden: Set<String>, theme: Theme): TaskWidgetData {
             val today = Dates.todayKey()
-            val lists = c.repository.currentLists()
-            val all = c.repository.currentTasks()
-            val hidden = c.db.widgets().exclusions(widgetId).toSet()
+            val chosen = config ?: WidgetConfigEntity(widgetId, "tasks", "today", null)
             // A list from another account (or deleted) falls back to Today.
-            val list = config.listId?.let { id -> lists.firstOrNull { it.id == id } }
-            val source = if (config.source == "list" && list != null) TaskRules.inList(all, list.id) else TaskRules.todays(all, today)
-            val tasks = source.filter { !it.isDone && it.id !in hidden }
-            val settings = c.repository.currentSettings()
+            val list = chosen.listId?.let { id -> lists.firstOrNull { it.id == id } }
+            val source = if (chosen.source == "list" && list != null) TaskRules.inList(all, list.id) else TaskRules.todays(all, today)
             return TaskWidgetData(
                 title = list?.name ?: "Today",
-                tasks = tasks,
+                tasks = source.filter { !it.isDone && it.id !in hidden },
                 listId = list?.id,
                 dueToday = list == null,
                 todayKey = today,
-                colors = widgetColors(context, settings.theme),
+                colors = widgetColors(context, theme),
             )
+        }
+
+        suspend fun load(context: Context, widgetId: Int): TaskWidgetData {
+            val c = container(context)
+            c.ready()
+            return build(
+                context, widgetId, c.db.widgets().config(widgetId), c.repository.currentLists(), c.repository.currentTasks(),
+                c.db.widgets().exclusions(widgetId).toSet(), c.repository.currentSettings().theme,
+            )
+        }
+
+        fun observe(context: Context, widgetId: Int): Flow<TaskWidgetData> {
+            val c = container(context)
+            return combine(
+                c.db.widgets().observeConfig(widgetId),
+                c.repository.taskLists,
+                c.repository.tasks,
+                c.db.widgets().observeExclusions(widgetId),
+                c.repository.settings,
+            ) { config, lists, tasks, hidden, settings -> build(context, widgetId, config, lists, tasks, hidden.toSet(), settings.theme) }
+                .distinctUntilChanged()
         }
     }
 }
@@ -280,17 +305,17 @@ class HabitWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val data = load(context)
-        provideContent { HabitWidgetContent(data) }
+        val initial = load(context)
+        val updates = observe(context)
+        provideContent {
+            val data by updates.collectAsState(initial)
+            HabitWidgetContent(data)
+        }
     }
 
     companion object {
-        suspend fun load(context: Context): HabitWidgetData {
-            val c = container(context)
-            c.ready()
+        private fun build(context: Context, habits: List<Habit>, completions: com.ayush8311.habit.domain.Completions, theme: Theme): HabitWidgetData {
             val today = Dates.todayKey()
-            val habits = c.repository.currentHabits()
-            val completions = c.repository.currentCompletions()
             // The same figures as the Habit page's progress ring.
             val applicable = Stats.applicableHabits(habits, completions, today)
             return HabitWidgetData(
@@ -298,8 +323,21 @@ class HabitWidget : GlanceAppWidget() {
                 doneToday = habits.filter { completions[it.id]?.contains(today) == true }.map { it.id }.toSet(),
                 due = applicable.size,
                 doneDue = Stats.countCompletedOn(habits, completions, today),
-                colors = widgetColors(context, c.repository.currentSettings().theme),
+                colors = widgetColors(context, theme),
             )
+        }
+
+        suspend fun load(context: Context): HabitWidgetData {
+            val c = container(context)
+            c.ready()
+            return build(context, c.repository.currentHabits(), c.repository.currentCompletions(), c.repository.currentSettings().theme)
+        }
+
+        fun observe(context: Context): Flow<HabitWidgetData> {
+            val c = container(context)
+            return combine(c.repository.habits, c.repository.completions, c.repository.settings) { habits, completions, settings ->
+                build(context, habits, completions, settings.theme)
+            }.distinctUntilChanged()
         }
     }
 }

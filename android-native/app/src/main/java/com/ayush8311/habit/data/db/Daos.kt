@@ -203,6 +203,9 @@ interface WidgetDao {
     @Query("SELECT taskId FROM widget_exclusions WHERE widgetId = :widgetId")
     suspend fun exclusions(widgetId: Int): List<String>
 
+    @Query("SELECT taskId FROM widget_exclusions WHERE widgetId = :widgetId")
+    fun observeExclusions(widgetId: Int): Flow<List<String>>
+
     @Query("SELECT COUNT(*) FROM widget_exclusions WHERE widgetId = :widgetId")
     suspend fun exclusionCount(widgetId: Int): Int
 
