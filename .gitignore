@@ -10,3 +10,22 @@ keystore.properties
 
 # Packaged APKs (scripts/android-apk.sh, the APK workflow)
 apk-out/
+
+# Local environment (Supabase URL and publishable key; see .env.example)
+.env
+.env.*
+!.env.example
+
+# Release artefacts kept locally
+*.apk
+*.aab
+habit-android-release/
+mink-latest-release/
+
+# Native Android build output and local SDK paths
+android-native/.gradle/
+android-native/build/
+android-native/app/build/
+android-native/local.properties
+android-native/keystore.properties
+android-native/.kotlin/
