@@ -103,6 +103,17 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Release-like test build: minified, shrunk and non-debuggable exactly like
+        // release, but signed with the local debug key and installed under its own
+        // id, so it can never be mistaken for (or installed over) the real app.
+        // Used for performance measurements and R8 checks without the release key.
+        create("staging") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {

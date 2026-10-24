@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The release-like test build installs alongside the real app, so it gets its own name. -->
+<resources>
+    <string name="app_name">mink staging</string>
+</resources>

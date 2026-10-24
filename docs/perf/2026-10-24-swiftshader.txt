@@ -1,0 +1,45 @@
+device: sdk_gphone64_arm64 API 34
+renderFrameRate 60.000004
+== cold start (am start -W TotalTime, ms)
+runs: 499 485 665 622 423 521 458 417 435 512
+median: 492  min: 417  max: 665
+== Tasks: 10 flings
+Total frames rendered: 325
+Janky frames: 126 (38.77%)
+50th percentile: 44ms
+90th percentile: 57ms
+95th percentile: 61ms
+99th percentile: 81ms
+Number Slow UI thread: 60
+== Habit: 10 flings
+Total frames rendered: 221
+Janky frames: 156 (70.59%)
+50th percentile: 53ms
+90th percentile: 77ms
+95th percentile: 81ms
+99th percentile: 89ms
+Number Slow UI thread: 56
+== Calendar: 10 flings
+Total frames rendered: 287
+Janky frames: 153 (53.31%)
+50th percentile: 46ms
+90th percentile: 69ms
+95th percentile: 77ms
+99th percentile: 89ms
+Number Slow UI thread: 57
+== Insights: 10 flings
+Total frames rendered: 431
+Janky frames: 125 (29.00%)
+50th percentile: 40ms
+90th percentile: 53ms
+95th percentile: 61ms
+99th percentile: 73ms
+Number Slow UI thread: 40
+== Tab switching: 4 rounds of 5 tabs
+Total frames rendered: 204
+Janky frames: 90 (44.12%)
+50th percentile: 44ms
+90th percentile: 53ms
+95th percentile: 57ms
+99th percentile: 73ms
+Number Slow UI thread: 38
