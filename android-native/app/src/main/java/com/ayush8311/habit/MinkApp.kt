@@ -76,8 +76,13 @@ class AppContainer(private val app: Application) {
         // Signing in (or out) changes whose data is shown: sync at once, refresh widgets.
         scope.launch {
             auth.state.distinctUntilChanged { a, b -> a::class == b::class && a == b }.drop(1).collect { state ->
+                // Realtime needs the new session (or must stop without one).
+                realtime.stop()
                 when (state) {
-                    is AuthState.SignedIn -> scheduler.requestSync(delayMs = 0, full = true)
+                    is AuthState.SignedIn -> {
+                        scheduler.requestSync(delayMs = 0, full = true)
+                        if (foreground) realtime.start()
+                    }
                     else -> syncEngine.markSignedOut()
                 }
                 widgets.refreshAll()
@@ -85,13 +90,18 @@ class AppContainer(private val app: Application) {
         }
     }
 
+    @Volatile
+    private var foreground = false
+
     fun onForeground() {
+        foreground = true
         realtime.start()
         scheduler.requestSync(delayMs = 0)
         scope.launch { if (repository.applyRetention() > 0) widgets.refreshAll() }
     }
 
     fun onBackground() {
+        foreground = false
         realtime.stop()
     }
 

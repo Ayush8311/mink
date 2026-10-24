@@ -8,6 +8,7 @@ import {
   GripVertical,
   List,
   NotebookText,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { useReorder } from '../../hooks/useReorder.js';
@@ -58,7 +59,8 @@ const TaskRow = memo(function TaskRow({ task, todayKey, minute, listName, hintId
     enabled: !editing,
     onLongPress: () => onEdit(task.id),
     onSwipeRight: toggle,
-    onSwipeLeft: !done && onPostpone ? () => onPostpone(task.id) : undefined,
+    // Pending: postpone. Completed (in <CompletedTasks>): delete.
+    onSwipeLeft: onPostpone ? () => onPostpone(task.id) : undefined,
   });
 
   return (
@@ -79,9 +81,9 @@ const TaskRow = memo(function TaskRow({ task, todayKey, minute, listName, hintId
           {done ? <Undo2 size={18} strokeWidth={2.2} /> : <Check size={18} strokeWidth={2.4} />}
           {done ? 'Not done' : 'Done'}
         </span>
-        <span className="swipe-action is-left">
-          Postpone
-          <CalendarClock size={18} strokeWidth={2.1} />
+        <span className={cx('swipe-action is-left', done && 'is-delete')}>
+          {done ? 'Delete' : 'Postpone'}
+          {done ? <Trash2 size={18} strokeWidth={2.1} /> : <CalendarClock size={18} strokeWidth={2.1} />}
         </span>
       </span>
       <div ref={surfaceRef} className="task-row-surface swipe-surface">
@@ -171,6 +173,54 @@ function TaskRows({ tasks, todayKey, minute, listNames, hintId, onToggle, onEdit
 }
 
 /**
+ * Completed tasks gathered at the bottom of a page, collapsed by default. Swiping
+ * a completed task left deletes it (with Undo where the page offers it); "Clear"
+ * deletes the completed tasks shown here, after a confirmation.
+ */
+export function CompletedTasks({ tasks, todayKey, onToggle, onEdit, onDelete, onClear, listNames, title = 'Completed' }) {
+  const completed = useMemo(() => tasks.filter((task) => task.completedAt !== null), [tasks]);
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const titleId = useId();
+  const hintId = useId();
+  const minute = Math.floor(Date.now() / 60000);
+  if (completed.length === 0) return null;
+  return (
+    <section className="m-section task-section task-completed" aria-labelledby={titleId}>
+      <p id={hintId} className="sr-only">Tap to mark not done. Long press to edit. Swipe left to delete.</p>
+      <div className="task-completed-head">
+        <h2 id={titleId} className="m-section-title">
+          <button type="button" className="task-section-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen((value) => !value)}>
+            {title}
+            <ChevronDown size={15} strokeWidth={2} aria-hidden="true" className="task-section-chevron" />
+          </button>
+        </h2>
+        {open && onClear && (
+          <button type="button" className="task-completed-clear" onClick={() => onClear(completed.map((task) => task.id))}>
+            Clear
+          </button>
+        )}
+      </div>
+      <div id={id} className={cx('task-collapse', !open && 'is-collapsed')} inert={!open}>
+        <div className="task-collapse-inner">
+          <TaskRows
+            tasks={completed}
+            todayKey={todayKey}
+            minute={minute}
+            listNames={listNames}
+            hintId={hintId}
+            onToggle={onToggle}
+            onEdit={onEdit}
+            onPostpone={onDelete}
+            editing={false}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
  * Pending tasks, then completed ones in a collapsible section, each in the user's
  * own order. Rows are memoised, so ticking one task doesn't re-render the others.
  * With `editing`, rows show drag handles (`onReorder(ids)` saves a new order).
@@ -189,10 +239,14 @@ export function TaskList({
   completedTitle = 'Completed',
   headingLevel = 2,
   emptyState,
+  completed: includeCompleted = true,
+  onDeleteCompleted,
 }) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
   const { pending, completed } = useMemo(() => splitTasks(tasks), [tasks]);
-  const [showCompleted, setShowCompleted] = useState(true);
+  // Completed tasks start collapsed; pages that gather them at the bottom pass
+  // completed={false} here and render <CompletedTasks> themselves.
+  const [showCompleted, setShowCompleted] = useState(false);
   const completedId = useId();
   const pendingTitleId = useId();
   const doneTitleId = useId();
@@ -212,7 +266,7 @@ export function TaskList({
       </p>
       <section className="m-section task-section" aria-labelledby={pendingTitleId}>
         <Heading id={pendingTitleId} className="m-section-title">
-          {editing ? `${title} · drag to reorder` : title} <span className="task-section-count tabular">{pending.length}</span>
+          {editing && pending.length > 1 ? `${title} · drag to reorder` : title}
         </Heading>
         {pending.length === 0 ? (
           <p className="m-card task-all-done">All caught up. Nothing left to do.</p>
@@ -221,7 +275,7 @@ export function TaskList({
         )}
       </section>
 
-      {completed.length > 0 && (
+      {includeCompleted && completed.length > 0 && (
         <section className="m-section task-section" aria-labelledby={doneTitleId}>
           <Heading id={doneTitleId} className="m-section-title">
             <button
@@ -231,14 +285,15 @@ export function TaskList({
               aria-controls={completedId}
               onClick={() => setShowCompleted((value) => !value)}
             >
-              {completedTitle} <span className="task-section-count tabular">{completed.length}</span>
+              {completedTitle}
               <ChevronDown size={15} strokeWidth={2} aria-hidden="true" className="task-section-chevron" />
             </button>
           </Heading>
           {/* Collapses by animating the row height (grid 1fr → 0fr), not by unmounting. */}
           <div id={completedId} className={cx('task-collapse', !showCompleted && 'is-collapsed')} inert={!showCompleted}>
             <div className="task-collapse-inner">
-              <TaskRows tasks={completed} {...rows} />
+              {/* Completed rows never postpone; swiping left deletes when the page allows it. */}
+              <TaskRows tasks={completed} {...rows} onPostpone={onDeleteCompleted} />
             </div>
           </div>
         </section>

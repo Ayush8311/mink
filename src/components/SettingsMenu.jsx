@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, Download, Eraser, HardDrive, Monitor, Moon, RotateCcw, Settings2, Sun, Upload } from 'lucide-react';
+import { Check, Cloud, Download, Eraser, HardDrive, Monitor, Moon, RotateCcw, Settings2, Sun, Upload } from 'lucide-react';
 import { IconButton } from './ui/Button.jsx';
 import './SettingsMenu.css';
 
@@ -12,6 +12,12 @@ const THEMES = [
 const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
 
 const ITEMS = [
+  {
+    id: 'settings',
+    icon: Cloud,
+    title: 'Account, sync and settings',
+    description: 'Sign in, sections, tasks, layout',
+  },
   {
     id: 'export',
     icon: Download,

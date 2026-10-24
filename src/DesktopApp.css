@@ -36,3 +36,15 @@
     gap: var(--space-4);
   }
 }
+
+/* The full settings (account, sync, sections, tasks, layout) in a dialog. */
+.modal.desktop-settings {
+  width: min(100%, 560px);
+}
+.desktop-settings .settings-screen .screen-header {
+  display: none;
+}
+.desktop-settings .modal-body {
+  overflow-y: auto;
+  padding-bottom: var(--space-5);
+}

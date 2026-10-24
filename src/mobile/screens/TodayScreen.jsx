@@ -3,7 +3,6 @@ import { CalendarDays, ListTodo, Plus, Sparkles, SunMedium } from 'lucide-react'
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { ProgressRing } from '../../components/ProgressRing.jsx';
 import { TaskList } from '../../components/tasks/TaskList.jsx';
-import { AnimatedNumber } from '../../components/ui/AnimatedNumber.jsx';
 import { Button } from '../../components/ui/Button.jsx';
 import { useReorder } from '../../hooks/useReorder.js';
 import { formatFullDateWithYear, parseDateKey } from '../../lib/dates.js';
@@ -246,20 +245,10 @@ export function TodayScreen({
             }
           />
 
-          <section className="m-card today-summary" aria-label="Today’s progress">
-            <ProgressRing value={total ? done / total : null} size={96} stroke={9} />
+          <section className="m-card today-summary" aria-label={`Today’s progress: ${done} of ${total} done`}>
+            <ProgressRing value={total ? done / total : null} size={88} stroke={9} />
             <div className="today-summary-text">
               <p className="today-greeting">Make today count.</p>
-              <p className="today-count">
-                {total === 0 && habits.length > 0 ? (
-                  'Rest day'
-                ) : (
-                  <>
-                    <AnimatedNumber value={done} />
-                    <span className="today-count-total"> of {total} done</span>
-                  </>
-                )}
-              </p>
               <p className="today-insight" aria-live="polite">
                 <Sparkles size={13} strokeWidth={2} aria-hidden="true" />
                 {insight}

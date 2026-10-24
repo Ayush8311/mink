@@ -7,7 +7,8 @@ import { usePrefersReducedMotion } from '../hooks/useMediaQuery.js';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.js';
 import { getMonthDays, getMonthOf } from '../lib/dates.js';
 import { containerTransform } from '../lib/containerTransform.js';
-import { getAddBarOrder, getPageLayout, launchTab, tabOrder } from '../lib/preferences.js';
+import { getAddBarOrder, getPageLayout, getSections, getSplitLandscape, getSplitOrder, launchTab, tabOrder } from '../lib/preferences.js';
+import { useMediaQuery } from '../hooks/useMediaQuery.js';
 import { cx } from '../lib/classNames.js';
 import { eligibleKeys } from '../lib/stats.js';
 import { AddActionBar } from './AddActionBar.jsx';
@@ -34,8 +35,11 @@ const readTab = (tabIds) => {
  */
 export function MobileApp({ store, todayKey }) {
   const { preferences } = store.state;
-  const layout = getPageLayout(preferences);
+  const sections = getSections(preferences);
+  // With one section hidden there is a single page for it, never the combined one.
+  const layout = sections === 'both' ? getPageLayout(preferences) : 'separate';
   const combined = layout === 'combined';
+  const landscape = useMediaQuery('(orientation: landscape)');
   const addBarOrder = getAddBarOrder(preferences);
   // Tab ids in the order chosen in Settings (Separate: Tasks/Habit either way round).
   const tabKey = tabOrder(preferences).join();
@@ -203,6 +207,30 @@ export function MobileApp({ store, todayKey }) {
   // Opening a list card: the card grows into the list's page; Back shrinks the page
   // into its card again, at the scroll position the overview was left at.
   const overviewScroll = useRef(0);
+  const deleteTask = useCallback(
+    (id) => {
+      const task = store.state.tasks.find((item) => item.id === id);
+      if (!task) return;
+      confirm({
+        title: `Delete “${task.name}”?`,
+        message: 'This completed task will be removed on all your devices.',
+        confirmLabel: 'Delete task',
+        onConfirm: () => store.deleteTask(id),
+      });
+    },
+    [confirm, store],
+  );
+  const clearCompleted = useCallback(
+    (ids) =>
+      confirm({
+        title: 'Delete completed tasks?',
+        message: `${ids.length} completed ${ids.length === 1 ? 'task' : 'tasks'} will be deleted on all your devices. Active tasks stay.`,
+        confirmLabel: 'Delete',
+        onConfirm: () => store.clearCompletedTasks(ids),
+      }),
+    [confirm, store],
+  );
+
   const showList = useCallback((id, from) => {
     const previous = openListRef.current;
     if (id === previous) return;
@@ -224,6 +252,11 @@ export function MobileApp({ store, todayKey }) {
 
   // The Add new bar lives where things get added: Today, and Tasks in the Separate layout.
   const showAddBar = tab === 'today' || tab === 'tasks';
+  // Optional landscape split: Tasks and Habits side by side (off by default).
+  const split = landscape && getSplitLandscape(preferences) && sections === 'both' && !combined && showAddBar;
+  const listOpen = openList !== null && openList !== INBOX && (store.state.taskLists ?? []).some((list) => list.id === openList);
+  // Only one kind can be added: a section is hidden, or a task list is open.
+  const single = sections === 'habits' ? 'habit' : sections === 'tasks' ? 'task' : (tab === 'tasks' || split) && listOpen ? 'task' : null;
 
   const screens = {
     today: (
@@ -251,6 +284,8 @@ export function MobileApp({ store, todayKey }) {
         onPostponeTask={openPostpone}
         onNewList={newList}
         onEditList={editList}
+        onDeleteTask={deleteTask}
+        onClearCompleted={clearCompleted}
       />
     ),
     calendar: (
@@ -290,16 +325,26 @@ export function MobileApp({ store, todayKey }) {
         </div>
       )}
 
-      <main
-        key={tab}
-        className={cx('m-screen', showAddBar && 'has-add-bar', tab === 'tasks' && openList && 'is-list-view')}
-        id="m-screen"
-      >
-        {screens[tab]}
-      </main>
+      {split ? (
+        <main className="m-split has-add-bar" id="m-screen">
+          {(getSplitOrder(preferences) === 'habits-tasks' ? ['today', 'tasks'] : ['tasks', 'today']).map((id) => (
+            <div key={id} className={cx('m-screen m-split-pane', id === 'tasks' && openList && 'is-list-view')}>
+              {screens[id]}
+            </div>
+          ))}
+        </main>
+      ) : (
+        <main
+          key={tab}
+          className={cx('m-screen', showAddBar && 'has-add-bar', tab === 'tasks' && openList && 'is-list-view')}
+          id="m-screen"
+        >
+          {screens[tab]}
+        </main>
+      )}
 
       {showAddBar && (
-        <AddActionBar order={addBarOrder} onTap={openAddNew} onTask={newTask} onHabit={newHabit} />
+        <AddActionBar order={addBarOrder} single={single} onTap={openAddNew} onTask={newTask} onHabit={newHabit} />
       )}
       <BottomNav tabs={tabs} active={tab} onSelect={selectTab} />
       {backup.fileInput}

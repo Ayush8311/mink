@@ -1,4 +1,7 @@
-import { ChevronRight, Download, Eraser, HardDrive, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeftRight, ChevronRight, Cloud, Download, Eraser, HardDrive, ListTodo, CircleCheckBig, LogOut, RefreshCw, RotateCcw, Trash2, Upload, UserRound } from 'lucide-react';
+import { AccountDialog } from '../../components/AccountDialog.jsx';
+import { syncConfigured } from '../../data/sync.js';
 import { InstallCard } from '../../components/install/InstallCard.jsx';
 import { useInstallFlow } from '../../components/install/useInstallFlow.jsx';
 import { SegmentedControl } from '../../components/ui/SegmentedControl.jsx';
@@ -11,6 +14,10 @@ import {
   getOpeningPage,
   getPageLayout,
   getPageOrder,
+  getSections,
+  getSplitLandscape,
+  getSplitOrder,
+  getTaskRetention,
   getTheme,
 } from '../../lib/preferences.js';
 import { ScreenHeader } from '../ScreenHeader.jsx';
@@ -133,9 +140,11 @@ function AppearanceGroup({ store }) {
         </p>
       </div>
       <h2 className="m-section-title settings-subtitle" id="layout-title">
-        Page layout
+        Layout
       </h2>
       <div className="m-card settings-appearance">
+        {getSections(preferences) === 'both' ? (
+        <>
         <SegmentedControl options={LAYOUT_OPTIONS} value={layout} onChange={store.setPageLayout} label="Page layout" />
         <p className="settings-appearance-hint">{LAYOUT_HINTS[layout]}</p>
         {layout === 'combined' ? (
@@ -180,18 +189,206 @@ function AppearanceGroup({ store }) {
               : 'Habit on the left of the Add new bar and first in Add new; Task on the right.'}
           </p>
         </div>
+        </>
+        ) : null}
+        <SplitGroup store={store} />
       </div>
     </section>
+  );
+}
+
+const SECTION_OPTIONS = [
+  { value: 'both', label: 'Both' },
+  { value: 'habits', label: 'Habits only' },
+  { value: 'tasks', label: 'Tasks only' },
+];
+const SECTION_HINTS = {
+  both: 'Habits and tasks are both shown.',
+  habits: 'Tasks are hidden, never deleted. Switch back any time.',
+  tasks: 'Habits, the calendar and insights are hidden, never deleted.',
+};
+const RETENTION_OPTIONS = [
+  { value: 'never', label: 'Never automatically' },
+  { value: '1d', label: 'After 1 day' },
+  { value: '2d', label: 'After 2 days (default)' },
+  { value: '7d', label: 'After 7 days' },
+  { value: '30d', label: 'After 30 days' },
+];
+
+function describeSync(status) {
+  if (!status) return 'Signed in';
+  if (status.phase === 'syncing') return 'Syncing…';
+  if (status.phase === 'offline') return 'Offline · changes sync when you’re back online';
+  if (status.phase === 'error') return status.message ?? 'Sync problem. Will retry.';
+  if (status.lastSyncedAt) return `Synced ${new Date(status.lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  return 'Signed in';
+}
+
+function AccountGroup({ store, confirm }) {
+  const [open, setOpen] = useState(false);
+  const status = store.syncStatus;
+  const user = status?.user;
+  return (
+    <Group
+      title="Account and sync"
+      footer={
+        !syncConfigured
+          ? 'Cloud sync isn’t set up for this site.'
+          : user
+            ? 'Your habits, tasks and settings sync with the Android app and your other devices.'
+            : 'Everything is saved in this browser. Sign in to sync with your phone and other computers.'
+      }
+    >
+      {user ? (
+        <>
+          <Row icon={UserRound} tone="accent" label={user.email} detail={describeSync(status)} />
+          <Row icon={RefreshCw} label="Sync now" onClick={() => store.sync.sync({ full: true })} />
+          <Row
+            icon={LogOut}
+            label="Sign out"
+            onClick={() => {
+              const pending = store.sync.pendingCount();
+              confirm({
+                title: 'Sign out?',
+                message: `${pending > 0 ? `${pending} changes haven’t synced yet and will be lost. ` : ''}Your data stays in your account; this browser’s copy is removed until you sign in again.`,
+                confirmLabel: 'Sign out',
+                onConfirm: () => store.sync.signOut(),
+              });
+            }}
+          />
+        </>
+      ) : (
+        <Row
+          icon={Cloud}
+          tone="accent"
+          label="Sign in or create an account"
+          detail={syncConfigured ? 'Sync across devices' : 'Not available'}
+          chevron={syncConfigured}
+          onClick={syncConfigured ? () => setOpen(true) : undefined}
+        />
+      )}
+      {open && <AccountDialog sync={store.sync} onClose={() => setOpen(false)} />}
+    </Group>
+  );
+}
+
+function SectionsGroup({ store }) {
+  const sections = getSections(store.state.preferences);
+  return (
+    <section className="m-section">
+      <h2 className="m-section-title">Sections</h2>
+      <div className="m-card settings-appearance">
+        <SegmentedControl options={SECTION_OPTIONS} value={sections} onChange={(value) => store.setPreference('sections', value)} label="Sections" />
+        <p className="settings-appearance-hint">{SECTION_HINTS[sections]}</p>
+      </div>
+    </section>
+  );
+}
+
+function TasksGroup({ store, confirm }) {
+  const retention = getTaskRetention(store.state.preferences);
+  const completed = store.state.tasks.filter((task) => task.completedAt !== null).length;
+  return (
+    <section className="m-section">
+      <h2 className="m-section-title">Tasks</h2>
+      <div className="m-card settings-appearance">
+        <p className="settings-subsetting-label">Delete completed tasks</p>
+        <div className="settings-radio-list" role="radiogroup" aria-label="Delete completed tasks">
+          {RETENTION_OPTIONS.map((option) => (
+            <label key={option.value} className="settings-radio">
+              <input
+                type="radio"
+                name="task-retention"
+                value={option.value}
+                checked={retention === option.value}
+                onChange={() => store.setPreference('taskRetention', option.value)}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+        <p className="settings-appearance-hint">
+          {retention === 'never'
+            ? 'Completed tasks stay until you delete them.'
+            : 'Counted from when each task was completed. Reopened and unfinished tasks are never deleted.'}
+        </p>
+      </div>
+      <ul className="m-card settings-group settings-group-spaced">
+        <Row
+          icon={Trash2}
+          tone="danger"
+          label="Clear completed tasks"
+          detail={completed > 0 ? 'Only completed tasks are deleted' : 'No completed tasks'}
+          onClick={
+            completed > 0
+              ? () =>
+                  confirm({
+                    title: 'Delete all completed tasks?',
+                    message: `${plural(completed, 'completed task')} will be deleted on all your devices. Active tasks stay.`,
+                    confirmLabel: 'Delete',
+                    onConfirm: () => store.clearCompletedTasks(),
+                  })
+              : undefined
+          }
+        />
+      </ul>
+    </section>
+  );
+}
+
+/** [ Tasks | Habits ]: the landscape split arrangement and the swap control. */
+function SplitGroup({ store }) {
+  const { preferences } = store.state;
+  const on = getSplitLandscape(preferences);
+  const order = getSplitOrder(preferences);
+  const both = getSections(preferences) === 'both';
+  const [left, right] = order === 'habits-tasks' ? ['Habits', 'Tasks'] : ['Tasks', 'Habits'];
+  const icon = (name) => (name === 'Tasks' ? <ListTodo size={16} strokeWidth={2} aria-hidden="true" /> : <CircleCheckBig size={16} strokeWidth={2} aria-hidden="true" />);
+  return (
+    <div className="settings-subsetting">
+      <label className="settings-switch">
+        <span>
+          <span className="settings-subsetting-label">Landscape split view</span>
+          <span className="settings-appearance-hint">
+            {both ? 'Tasks and Habits side by side on a phone or tablet held sideways.' : 'Needs both sections enabled.'}
+          </span>
+        </span>
+        <input type="checkbox" role="switch" checked={on} onChange={(event) => store.setPreference('splitLandscape', event.target.checked)} />
+      </label>
+      {on && (
+        <>
+          <div className="split-diagram" aria-label={`Landscape: ${left} on the left, ${right} on the right`} role="img">
+            <span>{icon(left)}{left}</span>
+            <span>{icon(right)}{right}</span>
+          </div>
+          <button
+            type="button"
+            className="split-swap"
+            onClick={() => store.setPreference('splitOrder', order === 'habits-tasks' ? 'tasks-habits' : 'habits-tasks')}
+          >
+            <ArrowLeftRight size={16} strokeWidth={2} aria-hidden="true" />
+            Swap sides
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
 export function SettingsScreen({ store, confirm, backup }) {
   const { habits, tasks } = store.state;
   const checkIns = countCheckIns(store.state);
+  const sections = getSections(store.state.preferences);
 
   return (
     <div className="settings-screen">
       <ScreenHeader title="Settings" />
+
+      <AccountGroup store={store} confirm={confirm} />
+
+      <SectionsGroup store={store} />
+
+      {sections !== 'habits' && <TasksGroup store={store} confirm={confirm} />}
 
       <AppearanceGroup store={store} />
 
@@ -202,18 +399,19 @@ export function SettingsScreen({ store, confirm, backup }) {
         title="Data"
         footer={
           backup.status ??
-          'Your habits and tasks are stored only on this device. To move them to another device, export a backup here and import it there.'
+          'A backup is a file in the same format on the web and on Android.'
         }
       >
         <Row
           icon={HardDrive}
-          label="Stored on this device"
+          label="In this browser"
           detail={`${plural(habits.length, 'habit')} · ${plural(checkIns, 'check-in')} · ${plural(tasks.length, 'task')}`}
         />
         <Row icon={Download} label="Export backup" detail="Save a copy as a file" onClick={backup.exportData} />
         <Row icon={Upload} label="Import backup" detail="Replace data from a backup file" onClick={backup.chooseFile} />
       </Group>
 
+      {sections !== 'tasks' && (
       <Group title="Reset">
         <Row
           icon={RotateCcw}
@@ -254,6 +452,7 @@ export function SettingsScreen({ store, confirm, backup }) {
           }
         />
       </Group>
+      )}
 
       <p className="settings-version">
         mink · version {__APP_VERSION__} · built {BUILD_LABEL}

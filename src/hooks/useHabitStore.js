@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createSync } from '../data/sync.js';
+import { expiredTasks } from '../lib/preferences.js';
 import { appReducer } from '../data/appReducer.js';
 import { habitRepository } from '../data/repository.js';
 import { createDefaultState, loadInitialState } from '../data/defaultHabits.js';
@@ -31,9 +33,59 @@ function normaliseFields({ name, icon, emoji, color, schedule }) {
  * `repository` (see src/data/repository.js), so swapping storage backends
  * never touches components.
  */
+let pristineAtStart = false;
+
+// One sync engine per page (StrictMode renders twice; listeners must not double).
+let syncSingleton = null;
+
 export function useHabitStore(repository = habitRepository) {
-  const [state, dispatch] = useReducer(appReducer, repository, (repo) => loadInitialState(repo, getTodayKey()));
+  const [state, dispatch] = useReducer(appReducer, repository, (repo) => {
+    const saved = repo.load();
+    pristineAtStart = saved === null;
+    return saved ?? loadInitialState(repo, getTodayKey());
+  });
   const [saveFailed, setSaveFailed] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(null);
+
+  // Cloud sync: every local change is recorded for upload; remote changes replace
+  // the state without being recorded again.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const previous = useRef(state);
+  const remote = useRef(null);
+  const statusListener = useRef(setSyncStatus);
+  statusListener.current = setSyncStatus;
+  syncSingleton ??= createSync({
+    getState: () => stateRef.current,
+    applyRemote: (next) => {
+      remote.current = next;
+      stateRef.current = next;
+      dispatch({ type: 'replace', state: next });
+    },
+    onStatus: (status) => statusListener.current(status),
+    initialPristine: pristineAtStart,
+  });
+  const sync = syncSingleton;
+  useEffect(() => {
+    if (state !== remote.current && state !== previous.current) sync.recordLocal(previous.current, state);
+    previous.current = state;
+  }, [state, sync]);
+
+  // Completed-task retention: at launch, every ten minutes, and after remote changes.
+  useEffect(() => {
+    const tidy = () => {
+      const current = stateRef.current;
+      if (current.preferences?.retentionSince === undefined) {
+        dispatch({ type: 'setPreference', key: 'retentionSince', value: Date.now() });
+        return;
+      }
+      const ids = expiredTasks(current.tasks, current.preferences).map((task) => task.id);
+      if (ids.length) dispatch({ type: 'clearCompletedTasks', ids });
+    };
+    tidy();
+    const interval = window.setInterval(tidy, 10 * 60e3);
+    return () => window.clearInterval(interval);
+  }, [state.preferences?.taskRetention, state.preferences?.retentionSince]);
 
   // Saving after each change. The flag only updates when it actually changes, so a
   // normal save doesn't cause a second render of the whole app.
@@ -146,9 +198,20 @@ export function useHabitStore(repository = habitRepository) {
       setPageOrder(order) {
         dispatch({ type: 'setPageOrder', order });
       },
+      /** Any synced preference (sections, taskRetention, splitLandscape, …). */
+      setPreference(key, value) {
+        dispatch({ type: 'setPreference', key, value });
+      },
+      reorderTaskLists(ids) {
+        dispatch({ type: 'reorderTaskLists', ids });
+      },
+      /** Deletes completed tasks only: all of them, or those in `ids`. */
+      clearCompletedTasks(ids) {
+        dispatch({ type: 'clearCompletedTasks', ids });
+      },
     }),
     [],
   );
 
-  return { state, saveFailed, ...actions };
+  return { state, saveFailed, syncStatus: syncStatus ?? sync.status, sync, ...actions };
 }

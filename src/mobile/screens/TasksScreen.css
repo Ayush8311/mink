@@ -111,11 +111,6 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.list-card-summary {
-  margin-top: 4px;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
 .list-card-bar {
   width: 100%;
   height: 4px;
@@ -165,4 +160,53 @@
 }
 .tasks-screen.is-list .screen-header-title {
   overflow-wrap: anywhere;
+}
+
+/* Edit mode: task lists as reorderable rows. */
+.list-reorder {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+}
+.list-reorder-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  background: var(--color-surface);
+}
+.list-reorder-row + .list-reorder-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-4);
+  height: 0.5px;
+  background: var(--color-border-strong);
+}
+.list-reorder-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.list-reorder-main .list-card-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.list-reorder-name {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

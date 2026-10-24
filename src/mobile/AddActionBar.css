@@ -120,3 +120,69 @@
     transition: none;
   }
 }
+
+/* ── Single kind (inside a task list, or one section hidden) ──
+   The bar widens, the knob rests at one end and the kind's side becomes a wide
+   soft-green area of about half the bar. Everything animates both ways. */
+.add-bar-dock {
+  transition: padding 280ms var(--ease-out);
+}
+.add-bar-dock.is-single {
+  padding-right: max(var(--space-2), env(safe-area-inset-right));
+  padding-left: max(var(--space-2), env(safe-area-inset-left));
+}
+.add-bar {
+  transition: max-width 280ms var(--ease-out);
+}
+.add-bar.is-single {
+  max-width: 640px;
+}
+.add-bar-knob {
+  transition: transform 220ms var(--ease-out), left 280ms var(--ease-out), translate 280ms var(--ease-out);
+}
+.add-bar.is-single-right .add-bar-knob {
+  left: 6px;
+  translate: 0 0;
+}
+.add-bar.is-single-left .add-bar-knob {
+  left: calc(100% - 6px);
+  translate: -100% 0;
+}
+.add-bar .add-bar-hint {
+  transition: opacity 220ms var(--ease-out);
+}
+.add-bar.is-single-right > .add-bar-hint.is-left,
+.add-bar.is-single-left > .add-bar-hint.is-right {
+  opacity: 0;
+}
+/* The white copy follows the normal layout only; the wide area needs none. */
+.add-bar.is-single .add-bar-knob-mask {
+  display: none;
+}
+.add-bar.is-single > .add-bar-hint.is-right,
+.add-bar.is-single > .add-bar-hint.is-left {
+  justify-content: center;
+}
+.add-bar.is-single-right > .add-bar-hint.is-right,
+.add-bar.is-single-left > .add-bar-hint.is-left {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: calc(50% - 6px);
+  border-radius: var(--radius-full);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+.add-bar.is-single-right > .add-bar-hint.is-right {
+  right: 6px;
+}
+.add-bar.is-single-left > .add-bar-hint.is-left {
+  left: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .add-bar-dock,
+  .add-bar,
+  .add-bar .add-bar-hint {
+    transition: none;
+  }
+}

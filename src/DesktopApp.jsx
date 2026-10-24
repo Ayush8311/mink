@@ -11,7 +11,9 @@ import { useHabitDialogs } from './components/useHabitDialogs.jsx';
 import { useInstallFlow } from './components/install/useInstallFlow.jsx';
 import { COMPACT_QUERY, useMediaQuery } from './hooks/useMediaQuery.js';
 import { addDays, getMonthDays, getMonthOf, isSameMonth, shiftMonth } from './lib/dates.js';
-import { getTheme } from './lib/preferences.js';
+import { getTheme, showsHabits, showsTasks } from './lib/preferences.js';
+import { Modal } from './components/ui/Modal.jsx';
+import { SettingsScreen } from './mobile/screens/SettingsScreen.jsx';
 import { countApplicableOn, countCompletedOn, eligibleKeys, getOverallProgress } from './lib/stats.js';
 import './DesktopApp.css';
 
@@ -19,7 +21,10 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** The desktop and laptop layout: overview, full monthly grid and insights on one page. */
 export function DesktopApp({ store, todayKey }) {
-  const { habits, completions } = store.state;
+  const { habits, completions, preferences } = store.state;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const habitsOn = showsHabits(preferences);
+  const tasksOn = showsTasks(preferences);
   const isCompact = useMediaQuery(COMPACT_QUERY);
 
   // `cursorKey` is the focused date; the visible month and week both derive from it.
@@ -64,6 +69,7 @@ export function DesktopApp({ store, todayKey }) {
         theme={getTheme(store.state.preferences)}
         onThemeChange={store.setTheme}
         settingsActions={{
+          settings: () => setSettingsOpen(true),
           export: backup.exportData,
           import: backup.chooseFile,
           reset: () =>
@@ -92,6 +98,7 @@ export function DesktopApp({ store, todayKey }) {
       )}
 
       <main className="app-main">
+        {habitsOn && (
         <MonthlyOverview
           cursorKey={cursorKey}
           todayKey={todayKey}
@@ -105,7 +112,9 @@ export function DesktopApp({ store, todayKey }) {
           onNext={() => goToMonth(1)}
           onToday={() => navigateTo(todayKey)}
         />
+        )}
 
+        {habitsOn && (
         <HabitCalendar
           habits={habits}
           completions={completions}
@@ -120,7 +129,9 @@ export function DesktopApp({ store, todayKey }) {
           onEditHabit={openHabitForm}
           onAddHabit={() => openHabitForm()}
         />
+        )}
 
+        {tasksOn && (
         <TasksSection
           store={store}
           todayKey={todayKey}
@@ -128,10 +139,16 @@ export function DesktopApp({ store, todayKey }) {
           onEditTask={openTaskForm}
           onPostponeTask={openPostpone}
         />
+        )}
 
-        <InsightsSection habits={habits} completions={completions} todayKey={todayKey} cursorKey={cursorKey} />
+        {habitsOn && <InsightsSection habits={habits} completions={completions} todayKey={todayKey} cursorKey={cursorKey} />}
       </main>
 
+      {settingsOpen && (
+        <Modal title="Settings" onClose={() => setSettingsOpen(false)} className="desktop-settings">
+          {() => <SettingsScreen store={store} confirm={confirm} backup={backup} />}
+        </Modal>
+      )}
       {taskDialog}
       {dialogs}
       {installFlow.dialog}

@@ -5,7 +5,7 @@
 
 import { applyBackup } from '../lib/backup.js';
 import { reorderSubset } from '../lib/order.js';
-import { ADD_BAR_ORDERS, COMBINED_ORDERS, OPENING_PAGES, PAGE_LAYOUTS, PAGE_ORDERS, THEMES } from '../lib/preferences.js';
+import { ADD_BAR_ORDERS, COMBINED_ORDERS, OPENING_PAGES, PAGE_LAYOUTS, PAGE_ORDERS, THEMES, isPreferenceValue } from '../lib/preferences.js';
 import { MAX_LIST_NAME_LENGTH, normaliseTaskFields } from '../lib/tasks.js';
 
 /** `listId` for a task: an existing list's id, or undefined (no list). */
@@ -114,7 +114,20 @@ export function appReducer(state, action) {
         tasks: state.tasks.map((task) => (task.listId === action.id ? placeInList(task, undefined) : task)),
       };
 
+    // Edit mode on the Tasks page: whole lists in a new order.
+    case 'reorderTaskLists':
+      return { ...state, taskLists: reorderSubset(state.taskLists ?? [], action.ids) };
+    // Deletes only completed tasks (all, or those in `ids`).
+    case 'clearCompletedTasks': {
+      const ids = action.ids ? new Set(action.ids) : null;
+      return { ...state, tasks: state.tasks.filter((task) => task.completedAt === null || (ids && !ids.has(task.id))) };
+    }
+
     // ── Preferences ──
+    case 'setPreference':
+      if (!isPreferenceValue(action.key, action.value)) return state;
+      if (state.preferences?.[action.key] === action.value) return state;
+      return { ...state, preferences: { ...state.preferences, [action.key]: action.value } };
     case 'setTheme':
       if (!THEMES.includes(action.theme)) return state;
       return { ...state, preferences: { ...state.preferences, theme: action.theme } };

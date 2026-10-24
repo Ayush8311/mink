@@ -322,3 +322,4 @@
     0 0 0 2px var(--color-surface),
     0 0 0 4px var(--color-accent-ring);
 }
+.field-hint { margin-top: var(--space-2); font-size: var(--text-sm); color: var(--color-accent-text); }

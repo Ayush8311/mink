@@ -245,3 +245,36 @@
     animation: none;
   }
 }
+
+/* Completed tasks gathered at the bottom of a page (collapsed by default). */
+.task-completed {
+  margin-top: var(--space-7);
+}
+.task-completed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.task-completed-head .m-section-title {
+  margin-bottom: var(--space-2);
+}
+.task-completed-clear {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-accent-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.task-completed-clear:active {
+  background: var(--color-accent-soft);
+}
+.swipe-action.is-left.is-delete {
+  color: inherit;
+}
+.task-row.is-done {
+  --swipe-left-color: var(--color-danger);
+}

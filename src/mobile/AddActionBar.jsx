@@ -16,9 +16,15 @@ const LABELS = { habit: 'Habit', task: 'Task' };
  * them, from Settings). The knob follows the finger through direct style writes
  * (no React render per move), and each gesture can open at most one form.
  */
-export const AddActionBar = memo(function AddActionBar({ order = 'habits-first', onTap, onTask, onHabit }) {
+export const AddActionBar = memo(function AddActionBar({ order = 'habits-first', single = null, onTap, onTask, onHabit }) {
   const left = order === 'tasks-first' ? 'task' : 'habit';
   const right = left === 'task' ? 'habit' : 'task';
+  // Only one kind can be added (inside a task list, or with a section hidden): the
+  // bar widens, the knob moves to the other end and that kind's side becomes a
+  // wide area. Tapping then adds that kind directly.
+  const singleSide = single ? (single === right ? 'right' : 'left') : null;
+  const singleRef = useRef(singleSide);
+  singleRef.current = singleSide;
   const barRef = useRef(null);
   const knobRef = useRef(null);
   const maskRef = useRef(null);
@@ -53,7 +59,8 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
   const travel = () => {
     const bar = barRef.current;
     const knob = knobRef.current;
-    return Math.max(0, (bar.clientWidth - knob.offsetWidth) / 2 - 6);
+    const free = bar.clientWidth - knob.offsetWidth - 12;
+    return Math.max(0, singleRef.current ? free : free / 2);
   };
 
   const setOffset = (x, animate) => {
@@ -73,7 +80,9 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
   };
 
   const finish = (dx, max) => {
-    const target = resolveSwipe(dx, max);
+    let target = resolveSwipe(dx, max);
+    // In single mode only the kind's own side acts.
+    if (singleRef.current && target && (target === 'task' ? 'right' : 'left') !== singleRef.current) target = null;
     barRef.current?.classList.remove('is-dragging');
     if (!target) {
       setOffset(0, true);
@@ -114,7 +123,10 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
       barRef.current.setPointerCapture?.(event.pointerId);
     }
     // Follow the finger; past the end, resist (rubber band) instead of stopping dead.
-    current.dx = knobOffset(dx, current.max);
+    const side = singleRef.current;
+    current.dx = side && Math.sign(dx) !== (side === 'right' ? 1 : -1)
+      ? Math.sign(dx) * Math.min(Math.abs(dx) * 0.2, 20)
+      : knobOffset(dx, current.max);
     window.cancelAnimationFrame(frame.current);
     frame.current = window.requestAnimationFrame(() => setOffset(current.dx, false));
   };
@@ -145,13 +157,13 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
   };
 
   return (
-    <div className="add-bar-dock">
+    <div className={single ? 'add-bar-dock is-single' : 'add-bar-dock'}>
       <button
         ref={barRef}
         type="button"
-        className="add-bar"
-        aria-haspopup="dialog"
-        aria-label={`Add new. Opens a choice of habit or task. Swipe right for a new ${right}, or left for a new ${left}.`}
+        className={singleSide ? `add-bar is-single is-single-${singleSide}` : 'add-bar'}
+        aria-haspopup={single ? undefined : 'dialog'}
+        aria-label={single ? `New ${single}` : `Add new. Opens a choice of habit or task. Swipe right for a new ${right}, or left for a new ${left}.`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -164,7 +176,8 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
           if (Date.now() < lockedUntil.current) return;
           lockedUntil.current = Date.now() + REOPEN_LOCK;
           tapFeedback();
-          onTap();
+          if (single) (single === 'task' ? onTask : onHabit)();
+          else onTap();
         }}
       >
         <span className="add-bar-hint is-left" aria-hidden="true">
@@ -184,7 +197,7 @@ export const AddActionBar = memo(function AddActionBar({ order = 'habits-first',
           </span>
           <span className="add-bar-knob-label">
             <Plus size={19} strokeWidth={2.4} />
-            Add new
+            {single ? `New ${single}` : 'Add new'}
           </span>
         </span>
         <span className="add-bar-hint is-right" aria-hidden="true">

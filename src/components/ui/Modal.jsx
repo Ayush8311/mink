@@ -26,6 +26,33 @@ const TIMING = {
  * `header`, when given, replaces the standard title row: a function receiving
  * `{ close, titleId }`, which must render an element with id `titleId`.
  */
+// One page scroll lock shared by every open dialog. Each dialog used to save and
+// restore body.overflow itself; with two open at once (a confirmation over a form)
+// closing them out of order restored "hidden" and left the page unable to scroll
+// until the app was restarted — the Habit page "can't reach the bottom" bug.
+let openDialogs = 0;
+let savedOverflow = '';
+
+/** Locks page scrolling; the returned function unlocks it and says whether this was the last lock. */
+export function lockPageScroll() {
+  if (openDialogs === 0) {
+    savedOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  openDialogs += 1;
+  let released = false;
+  return () => {
+    if (released) return false;
+    released = true;
+    openDialogs = Math.max(0, openDialogs - 1);
+    if (openDialogs === 0) {
+      document.body.style.overflow = savedOverflow === 'hidden' ? '' : savedOverflow;
+      return true;
+    }
+    return false;
+  };
+}
+
 export function Modal({
   title,
   description,
@@ -113,14 +140,13 @@ export function Modal({
     const fallback = window.setTimeout(settle, timingRef.current.enter + 80);
 
     // The page behind stays put: no scroll bleed while open, same position after.
-    const { overflow } = document.body.style;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockPageScroll();
     return () => {
       window.clearTimeout(fallback);
       panel.removeEventListener('animationend', onAnimationEnd);
-      document.body.style.overflow = overflow;
+      const last = unlock();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-      if (window.scrollY !== scrollY) window.scrollTo(0, scrollY);
+      if (last && window.scrollY !== scrollY) window.scrollTo(0, scrollY);
     };
   }, []);
 

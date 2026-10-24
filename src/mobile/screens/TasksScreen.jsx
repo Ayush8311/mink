@@ -1,28 +1,21 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, Inbox, List, ListPlus, ListTodo, Pencil, Plus, SunMedium } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronUp, GripVertical, Inbox, List, ListPlus, ListTodo, Pencil, Plus, SunMedium } from 'lucide-react';
 import { EmptyState } from '../../components/EmptyState.jsx';
-import { TaskList } from '../../components/tasks/TaskList.jsx';
+import { CompletedTasks, TaskList } from '../../components/tasks/TaskList.jsx';
 import { Button, IconButton } from '../../components/ui/Button.jsx';
+import { useReorder } from '../../hooks/useReorder.js';
 import { cx } from '../../lib/classNames.js';
+import { formatFullDate } from '../../lib/dates.js';
 import { generalTasks, tasksInList, todaysTasks } from '../../lib/tasks.js';
 import { ScreenHeader } from '../ScreenHeader.jsx';
 import './TasksScreen.css';
 
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
 // Tasks that aren't in any of the user's lists (all tasks saved before lists existed).
 export const INBOX = 'inbox';
 
-function summarise(tasks) {
-  const done = tasks.filter((task) => task.completedAt !== null).length;
-  const pending = tasks.length - done;
-  if (tasks.length === 0) return { text: 'No tasks', done, total: 0 };
-  if (pending === 0) return { text: 'All done', done, total: tasks.length };
-  return { text: `${pending} to do${done > 0 ? ` · ${done} done` : ''}`, done, total: tasks.length };
-}
-
+// A list card shows the list's name and a quiet progress bar: no count decorations.
 function ListCard({ id, icon: Icon, name, tasks, onOpen }) {
-  const summary = summarise(tasks);
+  const done = tasks.filter((task) => task.completedAt !== null).length;
   return (
     <li>
       <button
@@ -30,20 +23,48 @@ function ListCard({ id, icon: Icon, name, tasks, onOpen }) {
         className="list-card m-card"
         data-list-card={id}
         onClick={(event) => onOpen(id, event.currentTarget)}
-        aria-label={`${name}. ${summary.text}. Open list`}
+        aria-label={`${name}. Open list`}
       >
         <span className="list-card-icon" aria-hidden="true">
           <Icon size={20} strokeWidth={2} />
         </span>
         <span className="list-card-name">{name}</span>
-        <span className="list-card-summary tabular" aria-hidden="true">
-          {summary.text}
-        </span>
         <span className="list-card-bar" aria-hidden="true">
-          <span style={{ '--done': summary.total ? summary.done / summary.total : 0 }} />
+          <span style={{ '--done': tasks.length ? done / tasks.length : 0 }} />
         </span>
       </button>
     </li>
+  );
+}
+
+/** Edit mode: whole lists as rows with drag handles, in their saved order. */
+function ListReorder({ lists, onReorder, onEditList }) {
+  const ids = useMemo(() => lists.map((list) => list.id), [lists]);
+  const reorder = useReorder({ ids, onReorder });
+  return (
+    <ul ref={reorder.listRef} className="m-card list-reorder">
+      {lists.map((list) => (
+        <li key={list.id} className="list-reorder-row has-handle" data-reorder-id={list.id}>
+          <button type="button" className="list-reorder-main" onClick={() => onEditList(list.id)} aria-label={`Rename or delete ${list.name}`}>
+            <span className="list-card-icon" aria-hidden="true">
+              <List size={18} strokeWidth={2} />
+            </span>
+            <span className="list-reorder-name">{list.name}</span>
+          </button>
+          <span className="reorder-handle" role="button" tabIndex={0} {...reorder.handleProps(list.id, list.name)}>
+            <GripVertical size={20} strokeWidth={2} aria-hidden="true" />
+          </span>
+          <button type="button" className="sr-only" onClick={() => reorder.move(list.id, -1)}>
+            <ChevronUp aria-hidden="true" />
+            Move {list.name} up
+          </button>
+          <button type="button" className="sr-only" onClick={() => reorder.move(list.id, 1)}>
+            <ChevronDown aria-hidden="true" />
+            Move {list.name} down
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -53,14 +74,14 @@ function ListCard({ id, icon: Icon, name, tasks, onOpen }) {
  * Tasks are the ones in no list. Both are views of the same stored tasks, so a
  * change made anywhere shows everywhere, and no task is moved or copied.
  */
-function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onOpenList, onNewList }) {
+function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onOpenList, onNewList, onEditList, onDeleteTask, onClearCompleted }) {
   const { tasks } = store.state;
   const lists = store.state.taskLists ?? [];
   const [editing, setEditing] = useState(false);
   const today = useMemo(() => todaysTasks(tasks, todayKey), [tasks, todayKey]);
   const general = useMemo(() => generalTasks(tasks, todayKey), [tasks, todayKey]);
-  const isEditing = editing && (today.length > 0 || general.length > 0);
-  const pending = today.filter((task) => task.completedAt === null).length;
+  const canEdit = today.length > 0 || general.length > 0 || lists.length > 0;
+  const isEditing = editing && canEdit;
   const rows = {
     todayKey,
     onToggle: store.setTaskCompleted,
@@ -69,15 +90,16 @@ function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onO
     onReorder: store.reorderTasks,
     editing: isEditing,
     headingLevel: 3,
+    completed: false,
   };
 
   return (
     <>
       <ScreenHeader
-        eyebrow={today.length === 0 ? 'Nothing due today' : pending === 0 ? 'All done for today' : `${plural(pending, 'task')} for today`}
+        eyebrow={formatFullDate(todayKey)}
         title="Tasks"
         actions={
-          (today.length > 0 || general.length > 0) && (
+          canEdit && (
             <Button variant="tertiary" onClick={() => setEditing((value) => !value)}>
               {isEditing ? 'Done' : 'Edit'}
             </Button>
@@ -137,9 +159,9 @@ function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onO
       <section className="m-section tasks-lists" aria-labelledby="tasks-lists-title">
         <div className="tasks-lists-head">
           <h2 id="tasks-lists-title" className="m-section-title">
-            Other task lists
+            {isEditing && lists.length > 1 ? 'Other task lists · drag to reorder' : 'Other task lists'}
           </h2>
-          {lists.length > 0 && (
+          {lists.length > 0 && !isEditing && (
             <Button variant="tertiary" size="sm" icon={ListPlus} onClick={() => onNewList()}>
               New list
             </Button>
@@ -158,6 +180,8 @@ function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onO
               }
             />
           </div>
+        ) : isEditing ? (
+          <ListReorder lists={lists} onReorder={store.reorderTaskLists} onEditList={onEditList} />
         ) : (
           <ul className="list-grid">
             {lists.map((list) => (
@@ -166,16 +190,25 @@ function TasksHome({ store, todayKey, listNames, onEditTask, onPostponeTask, onO
           </ul>
         )}
       </section>
+
+      <CompletedTasks
+        tasks={[...today, ...general]}
+        todayKey={todayKey}
+        listNames={listNames}
+        onToggle={store.setTaskCompleted}
+        onEdit={onEditTask}
+        onDelete={onDeleteTask}
+        onClear={onClearCompleted}
+      />
     </>
   );
 }
 
 /** One list's tasks, opened from its card. Back (and Android Back) returns to Tasks. */
-function ListView({ store, todayKey, listId, name, onAddTask, onEditTask, onPostponeTask, onOpenList, onEditList }) {
+function ListView({ store, todayKey, listId, name, onAddTask, onEditTask, onPostponeTask, onOpenList, onEditList, onDeleteTask, onClearCompleted }) {
   const tasks = useMemo(() => tasksInList(store.state.tasks, listId === INBOX ? null : listId), [store.state.tasks, listId]);
   const [editing, setEditing] = useState(false);
-  const isEditing = editing && tasks.length > 0;
-  const pending = tasks.filter((task) => task.completedAt === null).length;
+  const isEditing = editing && tasks.some((task) => task.completedAt === null);
   const custom = listId !== INBOX;
 
   return (
@@ -190,11 +223,11 @@ function ListView({ store, todayKey, listId, name, onAddTask, onEditTask, onPost
         Tasks
       </button>
       <ScreenHeader
-        eyebrow={tasks.length === 0 ? (custom ? 'List' : 'Tasks in no list') : pending === 0 ? 'All done' : `${plural(pending, 'task')} to do`}
+        eyebrow={custom ? 'List' : 'Tasks in no list'}
         title={name}
         actions={
           <>
-            {tasks.length > 0 && (
+            {tasks.some((task) => task.completedAt === null) && (
               <Button variant="tertiary" onClick={() => setEditing((value) => !value)}>
                 {isEditing ? 'Done' : 'Edit'}
               </Button>
@@ -211,6 +244,7 @@ function ListView({ store, todayKey, listId, name, onAddTask, onEditTask, onPost
         onPostpone={onPostponeTask}
         onReorder={store.reorderTasks}
         editing={isEditing}
+        completed={false}
         emptyState={
           <div className="m-card">
             <EmptyState
@@ -225,6 +259,14 @@ function ListView({ store, todayKey, listId, name, onAddTask, onEditTask, onPost
             />
           </div>
         }
+      />
+      <CompletedTasks
+        tasks={tasks}
+        todayKey={todayKey}
+        onToggle={store.setTaskCompleted}
+        onEdit={onEditTask}
+        onDelete={onDeleteTask}
+        onClear={onClearCompleted}
       />
     </>
   );
@@ -245,6 +287,8 @@ export function TasksScreen({
   onPostponeTask,
   onNewList,
   onEditList,
+  onDeleteTask,
+  onClearCompleted,
 }) {
   const lists = store.state.taskLists ?? [];
   const listNames = useMemo(() => new Map(lists.map((list) => [list.id, list.name])), [lists]);
@@ -264,6 +308,8 @@ export function TasksScreen({
           onPostponeTask={onPostponeTask}
           onOpenList={onOpenList}
           onEditList={onEditList}
+          onDeleteTask={onDeleteTask}
+          onClearCompleted={onClearCompleted}
         />
       ) : (
         <TasksHome
@@ -274,6 +320,9 @@ export function TasksScreen({
           onPostponeTask={onPostponeTask}
           onOpenList={onOpenList}
           onNewList={onNewList}
+          onEditList={onEditList}
+          onDeleteTask={onDeleteTask}
+          onClearCompleted={onClearCompleted}
         />
       )}
     </div>

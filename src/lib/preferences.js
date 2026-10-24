@@ -27,16 +27,48 @@ export const DEFAULT_ADD_BAR_ORDER = 'habits-first';
 export const PAGE_ORDERS = ['tasks-first', 'habits-first'];
 export const DEFAULT_PAGE_ORDER = 'tasks-first';
 
+// Which main sections are enabled. Hiding one never deletes its data.
+export const SECTIONS = ['both', 'habits', 'tasks'];
+export const DEFAULT_SECTIONS = 'both';
+
+// Completed tasks are deleted this long after completion ('never' keeps them).
+export const TASK_RETENTIONS = ['never', '1d', '2d', '7d', '30d'];
+export const DEFAULT_TASK_RETENTION = '2d';
+export const RETENTION_MS = { '1d': 24 * 3600e3, '2d': 48 * 3600e3, '7d': 7 * 24 * 3600e3, '30d': 30 * 24 * 3600e3 };
+
+// Landscape split view (Tasks | Habits). Off by default.
+export const SPLIT_ORDERS = ['tasks-habits', 'habits-tasks'];
+export const DEFAULT_SPLIT_ORDER = 'tasks-habits';
+
+// The same keys and values the Android app syncs (user_settings), so every
+// preference means the same thing on every device.
+const CHOICES = {
+  theme: THEMES,
+  pageLayout: PAGE_LAYOUTS,
+  combinedOrder: COMBINED_ORDERS,
+  openingPage: OPENING_PAGES,
+  addBarOrder: ADD_BAR_ORDERS,
+  pageOrder: PAGE_ORDERS,
+  sections: SECTIONS,
+  taskRetention: TASK_RETENTIONS,
+  splitOrder: SPLIT_ORDERS,
+};
+
+/** Whether `value` is valid for preference `key`. */
+export function isPreferenceValue(key, value) {
+  if (key in CHOICES) return CHOICES[key].includes(value);
+  if (key === 'splitLandscape') return typeof value === 'boolean';
+  if (key === 'retentionSince') return Number.isFinite(value) && value > 0;
+  return false;
+}
+
+export const PREFERENCE_KEYS = [...Object.keys(CHOICES), 'splitLandscape', 'retentionSince'];
+
 /** Only known values are kept; an older save or backup without preferences gives {}. */
 export function sanitizePreferences(input) {
   const preferences = {};
   if (input && typeof input === 'object') {
-    if (THEMES.includes(input.theme)) preferences.theme = input.theme;
-    if (PAGE_LAYOUTS.includes(input.pageLayout)) preferences.pageLayout = input.pageLayout;
-    if (COMBINED_ORDERS.includes(input.combinedOrder)) preferences.combinedOrder = input.combinedOrder;
-    if (OPENING_PAGES.includes(input.openingPage)) preferences.openingPage = input.openingPage;
-    if (ADD_BAR_ORDERS.includes(input.addBarOrder)) preferences.addBarOrder = input.addBarOrder;
-    if (PAGE_ORDERS.includes(input.pageOrder)) preferences.pageOrder = input.pageOrder;
+    for (const key of PREFERENCE_KEYS) if (isPreferenceValue(key, input[key])) preferences[key] = input[key];
   }
   return preferences;
 }
@@ -47,6 +79,24 @@ export const getCombinedOrder = (preferences) => preferences?.combinedOrder ?? D
 export const getOpeningPage = (preferences) => preferences?.openingPage ?? DEFAULT_OPENING_PAGE;
 export const getAddBarOrder = (preferences) => preferences?.addBarOrder ?? DEFAULT_ADD_BAR_ORDER;
 export const getPageOrder = (preferences) => preferences?.pageOrder ?? DEFAULT_PAGE_ORDER;
+export const getSections = (preferences) => preferences?.sections ?? DEFAULT_SECTIONS;
+export const getTaskRetention = (preferences) => preferences?.taskRetention ?? DEFAULT_TASK_RETENTION;
+export const getSplitLandscape = (preferences) => preferences?.splitLandscape === true;
+export const getSplitOrder = (preferences) => preferences?.splitOrder ?? DEFAULT_SPLIT_ORDER;
+export const showsHabits = (preferences) => getSections(preferences) !== 'tasks';
+export const showsTasks = (preferences) => getSections(preferences) !== 'habits';
+
+/**
+ * Completed tasks past the retention period. A task completed before retention
+ * started on this account counts from `retentionSince`, so turning the feature on
+ * (or upgrading) never deletes old completed tasks at once.
+ */
+export function expiredTasks(tasks, preferences, now = Date.now()) {
+  const period = RETENTION_MS[getTaskRetention(preferences)];
+  if (!period) return [];
+  const since = preferences?.retentionSince ?? now;
+  return tasks.filter((task) => task.completedAt !== null && Math.max(task.completedAt, since) + period <= now);
+}
 
 /**
  * Tab ids in tab-bar order. Combined has no Tasks tab (tasks are on its single
@@ -55,9 +105,13 @@ export const getPageOrder = (preferences) => preferences?.pageOrder ?? DEFAULT_P
  * always mean the same page.
  */
 export function tabOrder(preferences) {
-  if (getPageLayout(preferences) === 'combined') return ['today', 'calendar', 'insights', 'settings'];
+  // Calendar and Insights are about habits: hidden in Tasks-only mode.
+  const habitPages = showsHabits(preferences) ? ['calendar', 'insights'] : [];
+  if (getSections(preferences) === 'habits') return ['today', ...habitPages, 'settings'];
+  if (getSections(preferences) === 'tasks') return ['tasks', 'settings'];
+  if (getPageLayout(preferences) === 'combined') return ['today', ...habitPages, 'settings'];
   const pages = getPageOrder(preferences) === 'habits-first' ? ['today', 'tasks'] : ['tasks', 'today'];
-  return [...pages, 'calendar', 'insights', 'settings'];
+  return [...pages, ...habitPages, 'settings'];
 }
 
 /**
@@ -67,7 +121,7 @@ export function tabOrder(preferences) {
  */
 export function launchTab(preferences, hashTab, availableTabs) {
   if (availableTabs.includes(hashTab)) return hashTab;
-  if (getPageLayout(preferences) === 'combined') return 'today';
+  if (getPageLayout(preferences) === 'combined' && availableTabs.includes('today')) return 'today';
   const opening = getOpeningPage(preferences);
   return availableTabs.includes(opening) ? opening : availableTabs[0];
 }
