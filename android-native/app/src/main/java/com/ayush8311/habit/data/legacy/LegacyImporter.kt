@@ -77,13 +77,13 @@ class LegacyImporter(
     private fun readLegacyRaw(): String? {
         val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         val stored = prefs.getString(LEGACY_KEY, null) ?: return null
-        return try {
-            val wrapper = Json.parseToJsonElement(stored).jsonObject
-            (wrapper["raw"] as? JsonPrimitive)?.content
+        val wrapper = try {
+            Json.parseToJsonElement(stored).jsonObject
         } catch (_: Exception) {
-            // Not the mirror's wrapper: maybe a plain state string.
-            stored.takeIf { it.trimStart().startsWith("{") && it.contains("\"habits\"") }
+            return null
         }
+        // 1.x always wrote {"savedAt", "raw"}; a bare state object is accepted too.
+        return (wrapper["raw"] as? JsonPrimitive)?.content ?: stored.takeIf { "habits" in wrapper }
     }
 
     private suspend fun import(raw: String, markDone: Boolean): Outcome {

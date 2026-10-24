@@ -142,15 +142,12 @@ class TaskWidget : GlanceAppWidget() {
     companion object {
         private fun build(context: Context, widgetId: Int, config: WidgetConfigEntity?, lists: List<com.ayush8311.habit.domain.TaskList>, all: List<TaskItem>, hidden: Set<String>, theme: Theme): TaskWidgetData {
             val today = Dates.todayKey()
-            val chosen = config ?: WidgetConfigEntity(widgetId, "tasks", "today", null)
-            // A list from another account (or deleted) falls back to Today.
-            val list = chosen.listId?.let { id -> lists.firstOrNull { it.id == id } }
-            val source = if (chosen.source == "list" && list != null) TaskRules.inList(all, list.id) else TaskRules.todays(all, today)
+            val selection = WidgetRules.selectTasks(widgetId, config, lists, all, hidden, today)
             return TaskWidgetData(
-                title = list?.name ?: "Today",
-                tasks = source.filter { !it.isDone && it.id !in hidden },
-                listId = list?.id,
-                dueToday = list == null,
+                title = selection.title,
+                tasks = selection.tasks,
+                listId = selection.listId,
+                dueToday = selection.dueToday,
                 todayKey = today,
                 colors = widgetColors(context, theme),
             )
@@ -315,14 +312,12 @@ class HabitWidget : GlanceAppWidget() {
 
     companion object {
         private fun build(context: Context, habits: List<Habit>, completions: com.ayush8311.habit.domain.Completions, theme: Theme): HabitWidgetData {
-            val today = Dates.todayKey()
-            // The same figures as the Habit page's progress ring.
-            val applicable = Stats.applicableHabits(habits, completions, today)
+            val summary = WidgetRules.habitSummary(habits, completions, Dates.todayKey())
             return HabitWidgetData(
                 habits = habits,
-                doneToday = habits.filter { completions[it.id]?.contains(today) == true }.map { it.id }.toSet(),
-                due = applicable.size,
-                doneDue = Stats.countCompletedOn(habits, completions, today),
+                doneToday = summary.doneToday,
+                due = summary.due,
+                doneDue = summary.doneDue,
                 colors = widgetColors(context, theme),
             )
         }
