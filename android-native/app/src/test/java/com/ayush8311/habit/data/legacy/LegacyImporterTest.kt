@@ -107,6 +107,24 @@ class LegacyImporterTest {
     }
 
     @Test
+    fun `a state exactly as 1_0_1 saved it (habits and check-ins only) imports`() = runBlocking {
+        // 1.0.1 had no tasks, lists or preferences; colours could be custom hex values.
+        storeLegacy(
+            """{"version":1,"habits":[""" +
+                """{"id":"a1","name":"Meditate","icon":"leaf","emoji":"🧘","color":"#3366ff","createdAt":"2026-10-01"},""" +
+                """{"id":"a2","name":"Walk","icon":"leaf","emoji":null,"color":"sage","createdAt":null}],""" +
+                """"completions":{"a1":{"2026-10-02":true,"2026-10-03":true},"a2":{}}}""",
+        )
+        assertEquals(LegacyImporter.Outcome.Imported(habits = 2, checkIns = 2, tasks = 0, lists = 0), importer.runAtLaunch())
+        val meditate = repository.currentHabits().first { it.id == "a1" }
+        assertEquals("🧘", meditate.emoji)
+        assertEquals("#3366ff", meditate.color.lowercase())
+        assertNull(repository.currentHabits().first { it.id == "a2" }.createdOn)
+        assertEquals(setOf("2026-10-02", "2026-10-03"), repository.currentCompletions()["a1"])
+        assertTrue(repository.currentTasks().isEmpty())
+    }
+
+    @Test
     fun `runs once, and re-running never duplicates or overwrites`() = runBlocking {
         storeLegacy(legacyState)
         importer.runAtLaunch()

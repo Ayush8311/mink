@@ -6,7 +6,11 @@ the same data:
 - **Desktop** (wider than 820px): overview, full monthly grid and insights on one page.
 - **Mobile** (820px and narrower): an installable app with Today, Tasks, Calendar, Insights
   and Settings tabs, built to live on your phone's home screen and work offline.
-- **Android app**: the same app packaged with Capacitor as an APK (see [Android app](#android-app)).
+- **Android app** (MINK 2.0): a native Kotlin + Jetpack Compose app in `android-native/`,
+  with home-screen widgets, offline storage and the same cloud sync (see [Android app](#android-app)).
+
+Detailed documentation is in [`docs/`](docs/README.md): architecture, Supabase schema and RLS,
+sync and offline behaviour, migration from 1.x, widgets, builds, signing and releases.
 
 ## Run locally
 
@@ -76,8 +80,8 @@ changelog and `habit-vX.Y.Z-web.zip` (a static build for self-hosting). Tags are
 a fix after a release gets the next patch version. Re-running the workflow for an existing
 release changes nothing.
 
-The same tag also starts `.github/workflows/android-apk.yml`, which builds the signed Android
-APK and attaches it to that release (see [Android app](#android-app)).
+The same tag also starts `.github/workflows/android-native-apk.yml`, which builds the signed
+native Android APK and attaches it to that release (see [docs/ANDROID.md](docs/ANDROID.md)).
 
 The web app is installed from the website; Android users can also download the APK from the
 release. Deploying the website (`deploy-pages.yml`) is separate from releasing.
@@ -104,6 +108,15 @@ replaced by "Installed" there.
   web apps; the Install App button explains how to open the page in Safari or Chrome.
 
 ## Android app
+
+> **Since MINK 2.0 the Android app is native** (`android-native/`, Kotlin + Jetpack Compose).
+> It installs as an update over 1.x (same app id and signing key) and imports the 1.x data on
+> first launch. Builds, signing, CI and releases: [docs/ANDROID.md](docs/ANDROID.md);
+> migration: [docs/MIGRATION.md](docs/MIGRATION.md); widgets: [docs/WIDGETS.md](docs/WIDGETS.md).
+>
+> The rest of this section describes the **legacy Capacitor app (MINK 1.x)** in `android/`.
+> Its workflow (`android-apk.yml`) now runs only by hand. Do not create a new keystore: the
+> existing MINK release key must sign every future version.
 
 The same React app also ships as a native Android app built with
 [Capacitor](https://capacitorjs.com). The APK contains the production build (`dist/`) and
@@ -142,19 +155,15 @@ The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. Install it
 ### Release signing
 
 Release APKs are signed with Habit's own release key. Android only installs an update over
-an existing app if it is signed with the **same** key, so create it once and keep it safe:
+an existing app if it is signed with the **same** key, so keep it safe:
 if it is lost, users must uninstall (and lose their in-app data unless they exported a
 backup) to install a newer version.
 
-1. Create the keystore **outside the repository** (it is git-ignored anyway):
-
-   ```bash
-   keytool -genkeypair -v -keystore ~/habit-release.jks -alias habit \
-     -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Habit"
-   ```
-
-   Choose a strong password. Back up `~/habit-release.jks` and the password somewhere
-   safe (for example a password manager). Never commit it or paste it into an issue.
+1. The keystore **already exists** (`habit-release.jks`, certificate SHA-256
+   `25:E0:43:…:2B:DC`, see [docs/ANDROID.md](docs/ANDROID.md)). **Never generate a new one**:
+   an APK signed with any other key can't update existing installs. Keep the file outside
+   the repository (it is git-ignored anyway) and back it up with its password in a
+   password manager. Never commit it or paste it into an issue.
 
 2. Add four **repository secrets** (GitHub → Settings → Secrets and variables → Actions →
    Secrets → New repository secret):
