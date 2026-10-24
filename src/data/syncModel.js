@@ -144,8 +144,14 @@ export function recordChanges(meta, before, after, now = Date.now()) {
   for (const key of new Set([...Object.keys(prefsBefore), ...Object.keys(prefsAfter)])) {
     if (key in prefsAfter && !same(prefsBefore[key], prefsAfter[key])) stamp(meta, 'user_settings', key, now);
   }
-  if (!meta.pristine) return meta;
-  meta.pristine = false;
+  // Only a real edit makes the data "not pristine" (the untouched default habits of
+  // a new install are dropped when signing in to an account that has data).
+  // Housekeeping such as recording when task retention started doesn't count.
+  const contentChanged =
+    !same(before.habits, after.habits) || !same(before.tasks, after.tasks) ||
+    !same(before.taskLists, after.taskLists) || !same(before.completions, after.completions) ||
+    Object.keys(prefsAfter).some((key) => key !== 'retentionSince' && !same(prefsBefore[key], prefsAfter[key]));
+  if (contentChanged) meta.pristine = false;
   return meta;
 }
 

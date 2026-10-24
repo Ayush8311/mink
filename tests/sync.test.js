@@ -161,3 +161,14 @@ test('task lists reorder', () => {
   const s = state({ taskLists: [{ id: 'a', name: 'A', createdAt: 1 }, { id: 'b', name: 'B', createdAt: 2 }] });
   assert.deepEqual(appReducer(s, { type: 'reorderTaskLists', ids: ['b', 'a'] }).taskLists.map((l) => l.id), ['b', 'a']);
 });
+
+test('housekeeping (retentionSince) keeps untouched default data pristine; a real edit does not', () => {
+  const meta = emptyMeta();
+  meta.pristine = true;
+  const defaults = state({ habits: [habit('h1')], completions: { h1: {} } });
+  const withSince = { ...defaults, preferences: { retentionSince: 123 } };
+  recordChanges(meta, defaults, withSince, 10);
+  assert.equal(meta.pristine, true);
+  recordChanges(meta, withSince, { ...withSince, completions: { h1: { '2026-10-24': true } } }, 20);
+  assert.equal(meta.pristine, false);
+});
