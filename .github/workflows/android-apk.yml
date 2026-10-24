@@ -1,9 +1,10 @@
-# Builds the Habit Android app (Capacitor) as an APK.
+# Builds the LEGACY Habit Android app (Capacitor, MINK 1.x) as an APK.
 #
-#   Push a version tag (git push origin v1.0.1)
-#     → builds a SIGNED release APK and attaches habit-v1.0.1.apk and its SHA-256 to
-#       the GitHub Release for that tag. The release itself is created by release.yml;
-#       this workflow waits for it and never creates a second one or replaces a file.
+# Since MINK 2.0 the Android app is the native one (android-native/), built and
+# attached to releases by android-native-apk.yml. This workflow no longer runs on
+# version tags (both would build the same versionCode and attach the same file);
+# it stays available by hand to rebuild the 1.x app if ever needed.
+#
 #   Actions → Android APK → Run workflow
 #     → "debug": a test APK ("Habit Debug", installs alongside the real app), as a
 #       downloadable workflow artifact only.
@@ -26,11 +27,9 @@
 #                                signed with any other key fails, so updates always
 #                                install over earlier versions.
 
-name: Android APK
+name: Android APK (legacy Capacitor)
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       variant:
