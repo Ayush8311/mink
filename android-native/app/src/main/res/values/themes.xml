@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launch screen: the mink logo on the app background (system splash on Android 12+). -->
+    <style name="Theme.Mink.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/mink_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Mink</item>
+    </style>
+
+    <style name="Theme.Mink" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/mink_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Small floating screens opened from widgets (quick add, task actions). -->
+    <style name="Theme.Mink.Dialog" parent="android:Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+    </style>
+</resources>

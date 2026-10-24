@@ -1,0 +1,458 @@
+package com.ayush8311.habit.widget
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.LinearProgressIndicator
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import com.ayush8311.habit.MainActivity
+import com.ayush8311.habit.MinkApp
+import com.ayush8311.habit.R
+import com.ayush8311.habit.core.Dates
+import com.ayush8311.habit.data.MinkRepository
+import com.ayush8311.habit.data.db.WidgetConfigEntity
+import com.ayush8311.habit.domain.Habit
+import com.ayush8311.habit.domain.HabitOptions
+import com.ayush8311.habit.domain.Priority
+import com.ayush8311.habit.domain.Stats
+import com.ayush8311.habit.domain.TaskItem
+import com.ayush8311.habit.domain.TaskRules
+import com.ayush8311.habit.domain.Theme
+import com.ayush8311.habit.ui.theme.DarkColors
+import com.ayush8311.habit.ui.theme.LightColors
+import com.ayush8311.habit.ui.theme.MinkColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
+
+/*
+ * Home-screen widgets: real Android AppWidgets (Glance renders RemoteViews). They
+ * read the same Room tables as the app through the same repository, cached on the
+ * phone, so they draw without opening the app and offline.
+ *
+ * Interactions, within what launchers support for widgets (RemoteViews only
+ * deliver taps; swipes and long presses on widget rows reach the launcher, not the
+ * app, so they can't be implemented reliably):
+ *   task circle tap      → completes the task (the "swipe right" action)
+ *   task tap             → a small sheet: Edit in mink (the "long press" action),
+ *                          Hide from this widget (the "swipe left" action), Done
+ *   +                    → quick add, into the widget's list (or due today)
+ *   habit tap            → checks it off for today / un-checks it
+ *   progress bar / title → opens mink
+ */
+
+internal const val EXTRA_WIDGET_ID = "widgetId"
+internal const val EXTRA_TASK_ID = "taskId"
+internal const val EXTRA_LIST_ID = "listId"
+internal const val EXTRA_DUE_TODAY = "dueToday"
+
+private fun container(context: Context) = (context.applicationContext as MinkApp).container
+
+/** Widget colours follow the app's Appearance setting (System follows the phone). */
+private fun widgetColors(context: Context, theme: Theme): MinkColors {
+    val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    return when (theme) {
+        Theme.DARK -> DarkColors
+        Theme.LIGHT -> LightColors
+        Theme.SYSTEM -> if (night) DarkColors else LightColors
+    }
+}
+
+private fun cp(color: Color) = ColorProvider(color)
+
+// ── Task widget ─────────────────────────────────────────────────────────────
+
+data class TaskWidgetData(
+    val title: String,
+    val tasks: List<TaskItem>,
+    val listId: String?,
+    val dueToday: Boolean,
+    val todayKey: String,
+    val colors: MinkColors,
+)
+
+class TaskWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val data = load(context, widgetId)
+        provideContent { TaskWidgetContent(data, widgetId) }
+    }
+
+    companion object {
+        suspend fun load(context: Context, widgetId: Int): TaskWidgetData {
+            val c = container(context)
+            c.ready()
+            val config = c.db.widgets().config(widgetId) ?: WidgetConfigEntity(widgetId, "tasks", "today", null)
+            val today = Dates.todayKey()
+            val lists = c.repository.currentLists()
+            val all = c.repository.currentTasks()
+            val hidden = c.db.widgets().exclusions(widgetId).toSet()
+            // A list from another account (or deleted) falls back to Today.
+            val list = config.listId?.let { id -> lists.firstOrNull { it.id == id } }
+            val source = if (config.source == "list" && list != null) TaskRules.inList(all, list.id) else TaskRules.todays(all, today)
+            val tasks = source.filter { !it.isDone && it.id !in hidden }
+            val settings = c.repository.currentSettings()
+            return TaskWidgetData(
+                title = list?.name ?: "Today",
+                tasks = tasks,
+                listId = list?.id,
+                dueToday = list == null,
+                todayKey = today,
+                colors = widgetColors(context, settings.theme),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskWidgetContent(data: TaskWidgetData, widgetId: Int) {
+    val context = LocalContext.current
+    val c = data.colors
+    val openApp = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_TASKS)
+        .putExtra(EXTRA_LIST_ID, data.listId).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val add = Intent(context, QuickAddActivity::class.java)
+        .putExtra(EXTRA_WIDGET_ID, widgetId).putExtra(EXTRA_LIST_ID, data.listId).putExtra(EXTRA_DUE_TODAY, data.dueToday)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+    Column(
+        GlanceModifier.fillMaxSize().background(cp(c.surface)).cornerRadius(20.dp).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+        Row(GlanceModifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                data.title,
+                style = TextStyle(color = cp(c.text), fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity(openApp)),
+            )
+            Box(
+                GlanceModifier.size(40.dp).cornerRadius(20.dp).clickable(actionStartActivity(add)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(ImageProvider(R.drawable.ic_plus), "Add a task", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(c.accent)))
+            }
+        }
+        if (data.tasks.isEmpty()) {
+            Box(GlanceModifier.fillMaxSize().padding(end = 8.dp, bottom = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Text(
+                    if (data.dueToday) "Nothing left for today." else "Nothing left in this list.",
+                    style = TextStyle(color = cp(c.text2), fontSize = 13.sp),
+                )
+            }
+        } else {
+            LazyColumn(GlanceModifier.fillMaxSize()) {
+                items(data.tasks, itemId = { it.id.hashCode().toLong() }) { task -> TaskWidgetRow(task, data, widgetId) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskWidgetRow(task: TaskItem, data: TaskWidgetData, widgetId: Int) {
+    val context = LocalContext.current
+    val c = data.colors
+    val tint = when (task.priority) {
+        Priority.HIGH -> c.priorityHighSoft
+        Priority.MEDIUM -> c.priorityMediumSoft
+        Priority.LOW -> c.priorityLowSoft
+        null -> c.surface
+    }
+    val actions = Intent(context, TaskActionActivity::class.java)
+        .putExtra(EXTRA_WIDGET_ID, widgetId).putExtra(EXTRA_TASK_ID, task.id)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        .setData(android.net.Uri.parse("mink://widget/task/${task.id}"))
+    val due = TaskRules.formatDue(task, data.todayKey)?.takeIf { !data.dueToday || task.dueTime != null }
+    Column(GlanceModifier.fillMaxWidth().padding(end = 8.dp, bottom = 4.dp)) {
+        Row(
+            GlanceModifier.fillMaxWidth().background(cp(tint)).cornerRadius(12.dp).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                GlanceModifier.size(44.dp).clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to task.id))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(ImageProvider(R.drawable.widget_task_check), "Mark ${task.name} done", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(c.text3)))
+            }
+            Column(GlanceModifier.defaultWeight().padding(end = 8.dp, top = 6.dp, bottom = 6.dp).clickable(actionStartActivity(actions))) {
+                Text(task.name, style = TextStyle(color = cp(c.text), fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                if (due != null) {
+                    val overdue = TaskRules.isOverdue(task, data.todayKey)
+                    Text(due, style = TextStyle(color = cp(if (overdue) c.danger else c.text2), fontSize = 12.sp), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+val TaskIdKey = ActionParameters.Key<String>("taskId")
+val HabitIdKey = ActionParameters.Key<String>("habitId")
+
+/** Completes a task straight from the widget, through the same repository as the app. */
+class CompleteTaskAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val id = parameters[TaskIdKey] ?: return
+        val c = container(context)
+        c.ready()
+        c.repository.setTaskCompleted(id, true)
+        TaskWidget().update(context, glanceId)
+    }
+}
+
+class TaskWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = TaskWidget()
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val c = container(context)
+        c.scope.launch {
+            appWidgetIds.forEach {
+                c.db.widgets().deleteConfig(it)
+                c.db.widgets().clearExclusions(it)
+            }
+        }
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        DayChangeReceiver.schedule(context)
+    }
+}
+
+// ── Habit widget ────────────────────────────────────────────────────────────
+
+data class HabitWidgetData(
+    val habits: List<Habit>,
+    val doneToday: Set<String>,
+    val due: Int,
+    val doneDue: Int,
+    val colors: MinkColors,
+)
+
+class HabitWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val data = load(context)
+        provideContent { HabitWidgetContent(data) }
+    }
+
+    companion object {
+        suspend fun load(context: Context): HabitWidgetData {
+            val c = container(context)
+            c.ready()
+            val today = Dates.todayKey()
+            val habits = c.repository.currentHabits()
+            val completions = c.repository.currentCompletions()
+            // The same figures as the Habit page's progress ring.
+            val applicable = Stats.applicableHabits(habits, completions, today)
+            return HabitWidgetData(
+                habits = habits,
+                doneToday = habits.filter { completions[it.id]?.contains(today) == true }.map { it.id }.toSet(),
+                due = applicable.size,
+                doneDue = Stats.countCompletedOn(habits, completions, today),
+                colors = widgetColors(context, c.repository.currentSettings().theme),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HabitWidgetContent(data: HabitWidgetData) {
+    val context = LocalContext.current
+    val c = data.colors
+    val open = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_HABITS)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val progress = if (data.due > 0) data.doneDue.toFloat() / data.due else 0f
+    Column(GlanceModifier.fillMaxSize().background(cp(c.surface)).cornerRadius(20.dp).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Box(GlanceModifier.fillMaxWidth().height(20.dp).clickable(actionStartActivity(open)), contentAlignment = Alignment.Center) {
+            LinearProgressIndicator(
+                progress = progress,
+                modifier = GlanceModifier.fillMaxWidth().height(8.dp).cornerRadius(4.dp),
+                color = cp(c.accent),
+                backgroundColor = cp(c.accentSoft),
+            )
+        }
+        Spacer(GlanceModifier.height(6.dp))
+        if (data.habits.isEmpty()) {
+            Text("No habits yet.", style = TextStyle(color = cp(c.text2), fontSize = 13.sp), modifier = GlanceModifier.clickable(actionStartActivity(open)))
+        } else {
+            LazyColumn(GlanceModifier.fillMaxSize()) {
+                items(data.habits, itemId = { it.id.hashCode().toLong() }) { habit -> HabitWidgetRow(habit, habit.id in data.doneToday, c) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitWidgetRow(habit: Habit, done: Boolean, c: MinkColors) {
+    val palette = HabitOptions.palette(habit.color)
+    val soft = Color(if (c.dark) palette.darkSoft else palette.soft)
+    val ink = Color(if (c.dark) palette.darkInk else palette.ink)
+    Row(
+        GlanceModifier.fillMaxWidth().height(44.dp).clickable(actionRunCallback<ToggleHabitAction>(actionParametersOf(HabitIdKey to habit.id))),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(GlanceModifier.size(30.dp).background(cp(soft)).cornerRadius(9.dp), contentAlignment = Alignment.Center) {
+            if (habit.emoji != null) {
+                Text(habit.emoji, style = TextStyle(fontSize = 15.sp))
+            } else {
+                Image(ImageProvider(HabitOptions.iconRes(habit.icon)), null, GlanceModifier.size(16.dp), colorFilter = ColorFilter.tint(cp(ink)))
+            }
+        }
+        Spacer(GlanceModifier.width(10.dp))
+        Text(
+            habit.name,
+            style = TextStyle(color = cp(if (done) c.text2 else c.text), fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight(),
+        )
+        Box(GlanceModifier.size(28.dp), contentAlignment = Alignment.Center) {
+            Image(
+                ImageProvider(R.drawable.widget_habit_box),
+                if (done) "${habit.name}, done" else "${habit.name}, not done",
+                GlanceModifier.size(26.dp),
+                colorFilter = ColorFilter.tint(cp(if (done) Color(palette.base) else c.fill)),
+            )
+            if (done) Image(ImageProvider(R.drawable.widget_tick), null, GlanceModifier.size(17.dp), colorFilter = ColorFilter.tint(cp(Color(palette.on))))
+        }
+    }
+}
+
+/** Checks a habit off for today (or un-checks it), through the same repository as the app. */
+class ToggleHabitAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val id = parameters[HabitIdKey] ?: return
+        val c = container(context)
+        c.ready()
+        c.repository.toggleCompletion(id, Dates.todayKey())
+        HabitWidget().update(context, glanceId)
+    }
+}
+
+class HabitWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = HabitWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        DayChangeReceiver.schedule(context)
+    }
+}
+
+// ── Refresh ─────────────────────────────────────────────────────────────────
+
+/**
+ * Re-draws widgets when their data changes (coalesced), after syncs, on account
+ * changes and once a day. Never polls.
+ */
+class WidgetRefresher(private val context: Context, private val scope: CoroutineScope) {
+    private var pendingTasks: Job? = null
+    private var pendingHabits: Job? = null
+
+    fun onDataChanged(kind: MinkRepository.Kind) {
+        when (kind) {
+            MinkRepository.Kind.TASKS -> pendingTasks = debounce(pendingTasks) { TaskWidget().updateAll(context) }
+            MinkRepository.Kind.HABITS -> pendingHabits = debounce(pendingHabits) { HabitWidget().updateAll(context) }
+            MinkRepository.Kind.SETTINGS -> refreshAll()
+        }
+    }
+
+    fun refreshAll() {
+        pendingTasks = debounce(pendingTasks) { TaskWidget().updateAll(context) }
+        pendingHabits = debounce(pendingHabits) { HabitWidget().updateAll(context) }
+    }
+
+    private fun debounce(previous: Job?, block: suspend () -> Unit): Job {
+        previous?.cancel()
+        return scope.launch {
+            delay(250)
+            if (hasWidgets()) block()
+        }
+    }
+
+    private fun hasWidgets(): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        return manager.getAppWidgetIds(ComponentName(context, TaskWidgetReceiver::class.java)).isNotEmpty() ||
+            manager.getAppWidgetIds(ComponentName(context, HabitWidgetReceiver::class.java)).isNotEmpty()
+    }
+}
+
+/** Once a day just after midnight (inexact alarm, no wakeups otherwise): "today" changes. */
+class DayChangeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val c = container(context)
+        c.scope.launch {
+            try {
+                c.ready()
+                c.repository.applyRetention()
+                TaskWidget().updateAll(context)
+                HabitWidget().updateAll(context)
+            } finally {
+                schedule(context)
+                pending.finish()
+            }
+        }
+    }
+
+    companion object {
+        fun schedule(context: Context) {
+            val alarm = context.getSystemService(AlarmManager::class.java) ?: return
+            val next = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() + 60_000
+            val intent = PendingIntent.getBroadcast(
+                context, 0, Intent(context, DayChangeReceiver::class.java).setAction(ACTION_DAY),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarm.set(AlarmManager.RTC, next, intent)
+        }
+
+        const val ACTION_DAY = "com.ayush8311.habit.DAY_CHANGED"
+    }
+}

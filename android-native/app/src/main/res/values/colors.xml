@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- mink's palette (src/styles/tokens.css). -->
+<resources>
+    <color name="mink_background">#F6F5F1</color>
+    <color name="mink_accent">#4A9466</color>
+    <color name="widget_surface">#FFFFFF</color>
+</resources>
