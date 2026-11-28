@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">mink</string>
-    <string name="title_activity_main">mink</string>
+    <string name="app_name">MINK</string>
+    <string name="title_activity_main">MINK</string>
     <string name="package_name">com.ayush8311.habit</string>
     <string name="custom_url_scheme">com.ayush8311.habit</string>
 </resources>

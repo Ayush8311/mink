@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">mink</string>
+    <string name="app_name">MINK</string>
     <string name="widget_tasks_label">mink tasks</string>
     <string name="widget_tasks_description">Today’s tasks or one list. Tap the circle to complete, tap a task for more.</string>
     <string name="widget_habits_label">mink habits</string>
