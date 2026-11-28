@@ -227,8 +227,8 @@ enum MainMenu {
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ]))
         main.addItem(submenu("Edit", [
-            item("Undo", Selector(("undo:")), "z"),
-            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            shortcut(.undo),
+            shortcut(.redo),
             .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),

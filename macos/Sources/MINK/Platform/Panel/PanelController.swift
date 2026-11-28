@@ -312,7 +312,6 @@ final class PanelController {
         guard flags == .command, let chars = e.charactersIgnoringModifiers else { return false }
         switch chars {
         case "w": hide(); return true
-        case "z" where model.pendingUndo != nil && !(panel?.firstResponder is NSText): model.undoLastChange(); return true
         case "q": NSApp.terminate(nil); return true
         default: return false
         }

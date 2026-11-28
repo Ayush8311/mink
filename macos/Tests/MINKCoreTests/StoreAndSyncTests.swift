@@ -12,6 +12,63 @@ import Testing
         #expect(try await d.store.snapshot().tasks.count == 1)
     }
 
+    @Test func bulkTaskChangesReplayInOrder() async throws {
+        let device = try Device(server: FakeSupabase())
+        let first = IDs.new(), second = IDs.new()
+        let list = try #require(try await device.store.addTaskList("Work"))
+        try await device.store.addTask(id: first, TaskFields(name: "A", dueDate: "2026-11-28", dueTime: "09:00"))
+        try await device.store.addTask(id: second, TaskFields(name: "B"))
+        let initial = try await device.store.snapshot().tasks
+        let moved = try await device.store.changeTasks([first, second], action: .list(list))
+        let finished = try await device.store.changeTasks([first, second], action: .completion(true))
+        let final = try await device.store.snapshot().tasks
+
+        try await device.store.replayTaskChanges(finished, undo: true)
+        try await device.store.replayTaskChanges(moved, undo: true)
+        #expect(try await device.store.snapshot().tasks == initial)
+        try await device.store.replayTaskChanges(moved, undo: false)
+        try await device.store.replayTaskChanges(finished, undo: false)
+        #expect(try await device.store.snapshot().tasks == final)
+    }
+
+    @Test func bulkTaskChangesRejectIncompleteSelectionAndStaleReplay() async throws {
+        let device = try Device(server: FakeSupabase())
+        let first = IDs.new(), second = IDs.new()
+        try await device.store.addTask(id: first, TaskFields(name: "A"))
+        await #expect(throws: MinkStore.TaskChangeError.taskUnavailable) {
+            try await device.store.changeTasks([first, second], action: .completion(true))
+        }
+        #expect(try await device.store.task(first)?.isDone == false)
+        try await device.store.addTask(id: second, TaskFields(name: "B"))
+        let changes = try await device.store.changeTasks([first, second], action: .priority(.high))
+        try await device.store.updateTask(second, TaskFields(name: "Edited", priority: .high))
+        await #expect(throws: MinkStore.TaskChangeError.conflict) {
+            try await device.store.replayTaskChanges(changes, undo: true)
+        }
+        #expect(try await device.store.task(first)?.priority == .high)
+        #expect(try await device.store.task(second)?.name == "Edited")
+    }
+
+    @Test func groupTimelineDropUsesDraggedTaskAsAnchorAcrossMidnight() async throws {
+        let device = try Device(server: FakeSupabase())
+        let first = IDs.new(), anchor = IDs.new(), unscheduled = IDs.new()
+        try await device.store.addTask(id: first, TaskFields(name: "A", dueDate: "2026-11-28", dueTime: "23:40"))
+        try await device.store.addTask(id: anchor, TaskFields(name: "B", dueDate: "2026-11-29", dueTime: "01:00"))
+        try await device.store.addTask(id: unscheduled, TaskFields(name: "C"))
+
+        let action = MinkStore.TaskChangeAction.shiftSchedule(anchor: anchor, day: "2026-12-01", time: "00:15")
+        await #expect(throws: MinkStore.TaskChangeError.mixedSchedule) {
+            try await device.store.changeTasks([first, anchor, unscheduled], action: action)
+        }
+        #expect(try await device.store.task(first)?.dueDate == "2026-11-28")
+        let changes = try await device.store.changeTasks([first, anchor], action: action)
+        #expect(try await device.store.task(first)?.dueDate == "2026-11-30")
+        #expect(try await device.store.task(first)?.dueTime == "22:55")
+        #expect(try await device.store.task(anchor)?.dueTime == "00:15")
+        try await device.store.replayTaskChanges(changes, undo: true)
+        #expect(try await device.store.task(first)?.dueTime == "23:40")
+    }
+
     @Test func stampsAlwaysMoveForward() async throws {
         let d = try Device(server: FakeSupabase())
         let id = IDs.new()

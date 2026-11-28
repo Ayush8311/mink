@@ -4,6 +4,12 @@ import UniformTypeIdentifiers
 
 struct TaskDrag: Codable, Transferable {
     let id: String
+    var selection: [String]? = nil
+
+    static func taskIDs(_ payloads: [Self]) -> Set<String> {
+        Set(payloads.flatMap { $0.selection ?? [$0.id] })
+    }
+
     static let type = UTType(exportedAs: "com.ayush8311.mink.task", conformingTo: .data)
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: type)
@@ -202,6 +208,7 @@ struct TaskChip: View {
     var showDate = false
     var compact = true
     var showListBorder = true
+    var selectionScope: [String] = []
     @State private var hover = false
 
     private var list: TaskList? { model.lists.first { $0.id == task.listId } }
@@ -213,7 +220,17 @@ struct TaskChip: View {
         let status = task.isDone ? "Completed" : (overdue ? "Overdue" : "Not completed")
         let priority = task.priority.map { "\($0.label) priority" }
         let spokenValue = [status, task.dueTime.map(TaskRules.formatTime), priority].compactMap { $0 }.joined(separator: ", ")
-        Button { model.compose(composerTarget, task: task) } label: {
+        let selected = model.selectedTaskIDs.contains(task.id)
+        let group = selected && !selectionScope.isEmpty ? model.selectedTaskIDs.intersection(selectionScope) : []
+        return Button {
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            if !selectionScope.isEmpty && (modifiers.contains(.command) || modifiers.contains(.shift)) {
+                model.selectTask(task.id, in: selectionScope, extending: modifiers.contains(.shift))
+            } else {
+                model.clearTaskSelection()
+                model.compose(composerTarget, task: task)
+            }
+        } label: {
             HStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 1.5).fill(bar).frame(width: 3, height: compact ? 13 : 16)
                 if task.isDone { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(W.text3) }
@@ -241,19 +258,24 @@ struct TaskChip: View {
                     .fill(fill.opacity(task.isDone ? 0.4 : hover ? 1 : showListBorder ? 0.85 : 0.48))
             }
             .overlay {
-                if showListBorder { RoundedRectangle(cornerRadius: 5).strokeBorder(listBorder) }
+                if selected { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2) }
+                else if showListBorder { RoundedRectangle(cornerRadius: 5).strokeBorder(listBorder) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .draggable(TaskDrag(id: task.id)) {
-            Text(task.name).font(.system(size: 12, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 4)
+        .draggable(TaskDrag(id: task.id, selection: group.count > 1 ? group.sorted() : nil)) {
+            Text(group.count > 1 ? "\(task.name) and \(group.count - 1) more" : task.name).font(.system(size: 12, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 4)
                 .background(W.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(listBorder))
                 .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
         }
-        .contextMenu { TaskCalendarMenu(task: task) }
+        .contextMenu {
+            if group.count > 1 { BulkTaskActions(ids: group) }
+            else { TaskCalendarMenu(task: task) }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(tooltip(overdue))
         .accessibilityLabel(task.name + ", " + (list?.displayName ?? "General"))
         .accessibilityValue(spokenValue)
@@ -278,6 +300,7 @@ struct TaskCalendarMenu: View {
     let task: TaskItem
     var body: some View {
         Button("Edit…") { model.compose(composerTarget, task: task) }
+        Button("Duplicate…") { model.duplicateTask(task, target: composerTarget) }
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         Menu("Move to") {
             let base = task.dueDate ?? model.today
@@ -351,9 +374,11 @@ struct MonthTaskGrid: View {
         .onTapGesture(count: 2) { selected = day; model.compose(composerTarget, date: day, listId: nil) }
         .onTapGesture { selected = day }
         .dropDestination(for: TaskDrag.self) { ids, _ in
-            let valid = Set(ids.map(\.id)).intersection(model.tasks.map(\.id))
+            let valid = TaskDrag.taskIDs(ids)
             guard !valid.isEmpty else { return false }
-            for id in valid { model.moveTaskSchedule(id, to: .day(day)) }
+            model.changeTasks(valid, action: .schedule(.day(day)),
+                              title: valid.count == 1 ? "Rescheduled task" : "Scheduled \(valid.count) tasks for \(Dates.formatFullDate(day))",
+                              symbol: "calendar")
             selected = day
             target = nil
             return true
@@ -432,8 +457,12 @@ struct TimelineView: View {
                     .background(target == "\(day)|none" ? accent.soft : .clear)
                     .overlay(alignment: .leading) { Rectangle().fill(W.border).frame(width: 0.5) }
                     .dropDestination(for: TaskDrag.self) { ids, _ in
-                        let valid = Set(ids.map(\.id)).intersection(model.tasks.map(\.id))
-                        for id in valid { model.moveTaskSchedule(id, to: .allDay(day)) }
+                        let valid = TaskDrag.taskIDs(ids)
+                        guard valid.count <= 1 else {
+                            model.taskChangeError = "Drop the group in Month view to set its date while keeping each task’s time."
+                            return false
+                        }
+                        if let id = valid.first { model.moveTaskSchedule(id, to: .allDay(day)) }
                         if !valid.isEmpty { selected = day }
                         return !valid.isEmpty
                     } isTargeted: { on in
@@ -523,9 +552,14 @@ struct TimelineView: View {
         .onTapGesture { selected = day }
         .onDrop(of: [TaskDrag.type], delegate: TimelineDropDelegate(day: day, hourHeight: Self.hour,
                                                                    proposal: $timeTarget,
-                                                                   dragScroll: dragScroll) { id, time in
-            guard model.tasks.contains(where: { $0.id == id }) else { return }
-            model.moveTaskSchedule(id, to: .timed(day: day, time: time))
+                                                                   dragScroll: dragScroll) { drag, time in
+            let ids = TaskDrag.taskIDs([drag])
+            if ids.count > 1 {
+                model.changeTasks(ids, action: .shiftSchedule(anchor: drag.id, day: day, time: time),
+                                  title: "Rescheduled \(ids.count) tasks", symbol: "calendar")
+            } else {
+                model.moveTaskSchedule(drag.id, to: .timed(day: day, time: time))
+            }
             selected = day
         })
         .accessibilityLabel("\(Dates.formatFullDate(day)) schedule")
@@ -585,7 +619,7 @@ private struct TimelineDropDelegate: DropDelegate {
     let hourHeight: CGFloat
     @Binding var proposal: TimelineDropTarget?
     let dragScroll: DragAutoscroll
-    let move: @MainActor @Sendable (String, String) -> Void
+    let move: @MainActor @Sendable (TaskDrag, String) -> Void
 
     private func time(at point: CGPoint) -> String {
         TaskCalendar.time(minutes: Int(point.y / hourHeight * 60))
@@ -622,7 +656,7 @@ private struct TimelineDropDelegate: DropDelegate {
         let move = move
         provider.loadDataRepresentation(forTypeIdentifier: TaskDrag.type.identifier) { data, _ in
             guard let data, let drag = try? JSONDecoder().decode(TaskDrag.self, from: data) else { return }
-            Task { @MainActor in move(drag.id, clock) }
+            Task { @MainActor in move(drag, clock) }
         }
         return true
     }

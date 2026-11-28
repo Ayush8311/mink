@@ -128,7 +128,6 @@ struct SettingsView: View {
                         LabeledContent("Quit MINK", value: "⌘Q")
                     }
                     group("Editing") {
-                        LabeledContent("Undo", value: "⌘Z")
                         LabeledContent("Redo", value: "⇧⌘Z")
                         LabeledContent("Cut, copy, paste", value: "⌘X / ⌘C / ⌘V")
                         LabeledContent("Select all", value: "⌘A")

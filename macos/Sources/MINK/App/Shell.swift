@@ -35,12 +35,6 @@ final class Shell {
         statusItem.setVisible(!Config.isDevelopment && model.prefs.showInMenuBar)
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.recordingShortcut, let command = Shortcut(event: event) else { return event }
-            if command.menuKey == "z", command.menuModifiers == .command, self.model.pendingUndo != nil,
-               let window = event.window, window.sheetParent == nil, window.attachedSheet == nil,
-               !(window.firstResponder is NSText) {
-                self.model.undoLastChange()
-                return nil
-            }
             guard let action = ShortcutAction.allCases.first(where: { self.model.prefs.binding(for: $0) == command }) else { return event }
             return self.runShortcut(action, in: event.window) ? nil : event
         }
@@ -104,7 +98,7 @@ final class Shell {
     }
 
     private func shortcutConflict(_ shortcut: Shortcut, except action: ShortcutAction?) -> String? {
-        if shortcut.isReserved { return "This combination is reserved by macOS or MINK's standard menus." }
+        if shortcut.isReserved && shortcut != action?.defaultShortcut { return "This combination is reserved by macOS or MINK's standard menus." }
         if action != nil && shortcut == model.prefs.shortcut { return "Already assigned to the global panel shortcut." }
         if let other = ShortcutAction.allCases.first(where: { $0 != action && model.prefs.binding(for: $0) == shortcut }) {
             return "Already assigned to " + other.title + "."
@@ -132,6 +126,15 @@ final class Shell {
             return true
         }
         switch action {
+        case .undo, .redo:
+            if let editor = source.firstResponder as? NSTextView {
+                let native = editor.undoManager
+                if action == .undo { native?.undo() } else { native?.redo() }
+            } else if action == .undo, model.canUndo {
+                model.undoLastChange()
+            } else if action == .redo, model.canRedo {
+                model.redoLastChange()
+            } else { return false }
         case .newTask where model.settings.sections.showsTasks: model.composeNew(target, page: page)
         case .quickAdd where model.settings.sections.showsTasks:
             if page == .today && inPanel { model.focusQuickAdd += 1 }

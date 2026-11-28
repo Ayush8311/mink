@@ -169,13 +169,21 @@ struct SyncDot: View {
 struct UndoToast: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        if let undo = model.pendingUndo {
+        if let error = model.taskChangeError {
+            HStack {
+                Label(error, systemImage: "exclamationmark.triangle").font(.caption)
+                IconButton(symbol: "xmark", label: "Dismiss", size: 10) { model.taskChangeError = nil }
+            }
+            .padding(10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .padding(12)
+        } else if let undo = model.pendingUndo {
             HStack(spacing: 10) {
                 Image(systemName: undo.symbol).foregroundStyle(.secondary)
                 Text(undo.title).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 Button("Undo") { model.undoLastChange() }.buttonStyle(.borderless).fontWeight(.semibold)
-                    .help("Undo  ⌘Z")
+                    .help(model.prefs.binding(for: .undo)?.display ?? "Undo")
                 IconButton(symbol: "xmark", label: "Dismiss", size: 10) { model.dismissUndo() }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

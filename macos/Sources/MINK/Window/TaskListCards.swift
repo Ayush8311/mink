@@ -41,18 +41,35 @@ struct TaskListCards: View {
         let groups = Dictionary(grouping: model.tasks) {
             $0.listId.flatMap { activeIDs.contains($0) ? $0 : nil } ?? Self.inbox
         }
-        VStack(alignment: .leading, spacing: 8) {
+        let scope = orderedIDs.flatMap { id -> [String] in
+            guard !model.collapsedTaskCards.contains(id) else { return [] }
+            let tasks = groups[id] ?? []
+            let active = tasks.filter { !$0.isDone }
+            let completed = model.openCompletedCards.contains(id) ? tasks.filter(\.isDone) : []
+            return (active + completed).map(\.id)
+        }
+        let selected = model.selectedTaskIDs.intersection(scope)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Task Lists").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 IconButton(symbol: "folder.badge.plus", label: "New list") { name = ""; addingList = true }
+            }
+            if selected.count > 1 {
+                HStack {
+                    Text("\(selected.count) selected").monospacedDigit()
+                    Spacer()
+                    Menu("Actions") { BulkTaskActions(ids: selected) }
+                    Button("Clear") { model.clearTaskSelection() }.buttonStyle(.borderless)
+                }
+                .font(.caption)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(orderedIDs, id: \.self) { id in
                         insertion(before: id)
                         let list = model.lists.first { $0.id == id }
-                        card(id: id, name: list?.displayName ?? "General", tasks: groups[id] ?? [], list: list)
+                        card(id: id, name: list?.displayName ?? "General", tasks: groups[id] ?? [], list: list, scope: scope)
                             .id(id)
                     }
                     insertion(before: nil)
@@ -66,6 +83,13 @@ struct TaskListCards: View {
                                         set: { model.taskCardScroll[target == .panel ? "panel" : "window"] = $0 }))
 
         }
+        .focusable()
+        .onKeyPress(keys: ["a"], phases: .down) { press in
+            guard press.modifiers == .command, !scope.isEmpty else { return .ignored }
+            model.selectTasks(scope)
+            return .handled
+        }
+        .onExitCommand { model.clearTaskSelection() }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(item: $coloringList) { list in
             VStack(alignment: .leading, spacing: 12) {
@@ -99,8 +123,8 @@ struct TaskListCards: View {
         }
     }
 
-    private func card(id: String, name: String, tasks: [TaskItem], list: TaskList?) -> some View {
-        TaskListCard(id: id, name: name, tasks: tasks, color: list?.color, dragScroll: dragScroll,
+    private func card(id: String, name: String, tasks: [TaskItem], list: TaskList?, scope: [String]) -> some View {
+        TaskListCard(id: id, name: name, tasks: tasks, color: list?.color, dragScroll: dragScroll, scope: scope,
                      moveUp: orderedIDs.first == id ? nil : { moveList(id, offset: -1) },
                      moveDown: orderedIDs.last == id ? nil : { moveList(id, offset: 1) },
                      management: list.map { list in
@@ -175,6 +199,7 @@ private struct TaskListCard: View {
     let tasks: [TaskItem]
     let color: String?
     let dragScroll: DragAutoscroll
+    let scope: [String]
     let moveUp: (() -> Void)?
     let moveDown: (() -> Void)?
     let management: ListActions?
@@ -219,6 +244,8 @@ private struct TaskListCard: View {
                         Button("Rename…", action: management.rename)
                         Button("Color…", action: management.color)
                     }
+                    Button("Select Visible Tasks") { model.selectTasks(scope.filter(Set(tasks.map(\.id)).contains)) }
+                        .disabled(!tasks.contains { scope.contains($0.id) })
                     if let moveUp { Button("Move Up", action: moveUp) }
                     if let moveDown { Button("Move Down", action: moveDown) }
                     if !completed.isEmpty {
@@ -267,8 +294,10 @@ private struct TaskListCard: View {
         .dropDestination(for: TaskDrag.self) { ids, _ in
             targeted = false
             dragScroll.stop()
-            let candidates = Set(ids.map(\.id)).intersection(model.tasks.map(\.id))
-            for task in candidates { model.moveTask(task, toList: listID) }
+            let candidates = TaskDrag.taskIDs(ids)
+            model.changeTasks(candidates, action: .list(listID),
+                              title: candidates.count == 1 ? "Moved task to " + name : "Moved \(candidates.count) tasks to " + name,
+                              symbol: "folder")
             return !candidates.isEmpty
         } isTargeted: { active in
             targeted = active
@@ -293,7 +322,7 @@ private struct TaskListCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(task.isDone ? "Reopen \(task.name)" : "Complete \(task.name)")
-                    TaskChip(task: task, showDate: true, compact: false, showListBorder: false)
+                    TaskChip(task: task, showDate: true, compact: false, showListBorder: false, selectionScope: scope)
                 }
                 .frame(height: 30)
                 .padding(.horizontal, 8)

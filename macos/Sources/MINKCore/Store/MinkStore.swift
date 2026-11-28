@@ -26,6 +26,7 @@ public actor MinkStore {
     let db: SQLiteDB
     let clock: @Sendable () -> Int64
     let today: @Sendable () -> String
+    private var batchingTaskChanges = false
     private var onChange: (@Sendable (StoreChange) -> Void)?
 
     public static let metaOwner = "owner.userId"
@@ -195,6 +196,7 @@ public actor MinkStore {
     func stamp(_ previous: Int64?) -> Int64 { max(clock(), (previous ?? 0) + 1) }
 
     private func touched(_ kind: StoreChange.Kind) throws {
+        guard !batchingTaskChanges else { return }
         try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, 'false')", .text(Self.metaPristine))
         onChange?(StoreChange(kind: kind, local: true))
     }
@@ -359,6 +361,112 @@ public actor MinkStore {
         try Self.writeTask(db, task)
         try touched(.tasks)
         return previous
+    }
+
+    public enum TaskChangeError: Error {
+        case taskUnavailable, listUnavailable, invalidSchedule, mixedSchedule, conflict
+    }
+
+    public enum TaskChangeAction: Sendable {
+        case completion(Bool)
+        case list(String?)
+        case schedule(TaskScheduleDestination)
+        case shiftSchedule(anchor: String, day: String, time: String)
+        case priority(Priority?)
+    }
+
+    public struct TaskChange: Sendable {
+        let before: TaskItem
+        let after: TaskItem
+    }
+
+    /// Validates the entire selection before applying any changes.
+    public func changeTasks(_ ids: Set<String>, action: TaskChangeAction) throws -> [TaskChange] {
+        let changes = try db.transaction {
+            batchingTaskChanges = true
+            defer { batchingTaskChanges = false }
+            let originals = try ids.sorted().map { id in
+                guard let task = try self.task(id) else { throw TaskChangeError.taskUnavailable }
+                return task
+            }
+            var minuteShift: Int?
+            switch action {
+            case .shiftSchedule(let anchor, let day, let time):
+                guard Dates.isDateKey(day), TaskRules.isTime(time) else { throw TaskChangeError.invalidSchedule }
+                guard let task = originals.first(where: { $0.id == anchor }),
+                      let oldDay = task.dueDate, let oldTime = task.dueTime,
+                      originals.allSatisfy({ $0.dueDate != nil && $0.dueTime != nil }) else {
+                    throw TaskChangeError.mixedSchedule
+                }
+                minuteShift = (Dates.number(day) - Dates.number(oldDay)) * 1440
+                    + TaskCalendar.minutes(time) - TaskCalendar.minutes(oldTime)
+            case .list(let id):
+                if let id, try !listExists(id) { throw TaskChangeError.listUnavailable }
+            case .schedule(let destination):
+                switch destination {
+                case .day(let day), .allDay(let day):
+                    guard Dates.isDateKey(day) else { throw TaskChangeError.invalidSchedule }
+                case .timed(let day, let time):
+                    guard Dates.isDateKey(day), TaskRules.isTime(time) else { throw TaskChangeError.invalidSchedule }
+                case .unscheduled: break
+                }
+            default: break
+            }
+            return try originals.compactMap { original -> TaskChange? in
+                switch action {
+                case .completion(let done): try setTaskCompleted(original.id, done)
+                case .list(let id): try moveTask(original.id, toList: id)
+                case .schedule(let destination): try moveTaskSchedule(original.id, to: destination)
+                case .shiftSchedule:
+                    guard let day = original.dueDate, let time = original.dueTime, let minuteShift else {
+                        throw TaskChangeError.mixedSchedule
+                    }
+                    let minutes = TaskCalendar.minutes(time) + minuteShift
+                    let withinDay = (minutes % 1440 + 1440) % 1440
+                    let shiftedDay = Dates.addDays(day, (minutes - withinDay) / 1440)
+                    guard Dates.isDateKey(shiftedDay) else { throw TaskChangeError.invalidSchedule }
+                    let shiftedTime = String(format: "%02d:%02d", withinDay / 60, withinDay % 60)
+                    try moveTaskSchedule(original.id, to: .timed(day: shiftedDay, time: shiftedTime))
+                case .priority(let priority):
+                    guard var row = try getTask(original.id), original.priority != priority else { return nil }
+                    row.priority = priority?.rawValue
+                    row.updatedAt = stamp(row.updatedAt)
+                    row.dirty = true
+                    try Self.writeTask(db, row)
+                    try touched(.tasks)
+                }
+                guard let updated = try task(original.id), original != updated else { return nil }
+                return TaskChange(before: original, after: updated)
+            }
+        }
+        if !changes.isEmpty { try touched(.tasks) }
+        return changes
+    }
+
+    /// A changed task blocks replay of the entire group. Acknowledging a sync push only
+    /// changes metadata, so it does not invalidate the operation.
+    public func replayTaskChanges(_ changes: [TaskChange], undo: Bool) throws {
+        try db.transaction {
+            for change in changes {
+                let expected = undo ? change.after : change.before
+                guard try task(expected.id) == expected else { throw TaskChangeError.conflict }
+                let destination = undo ? change.before : change.after
+                if let list = destination.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
+            }
+            for change in changes {
+                let destination = undo ? change.before : change.after
+                guard var row = try getTask(destination.id) else { throw TaskChangeError.taskUnavailable }
+                row.listId = destination.listId
+                row.dueDate = destination.dueDate
+                row.dueTime = destination.dueTime
+                row.priority = destination.priority?.rawValue
+                row.completedAt = destination.completedAt
+                row.updatedAt = stamp(row.updatedAt)
+                row.dirty = true
+                try Self.writeTask(db, row)
+            }
+        }
+        if !changes.isEmpty { try touched(.tasks) }
     }
 
     /// Completing stamps completedAt (the retention clock); reopening clears it.

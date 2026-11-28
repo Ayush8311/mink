@@ -10,7 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
     case general, appearance, notifications, layout, shortcuts, syncSettings, about
-    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode
+    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo
 
     var id: Self { self }
 
@@ -59,6 +59,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .calendarToday: return "Calendar Today"
         case .syncNow: return "Sync Now"
         case .panelMode: return "Toggle Panel Size"
+        case .undo: return "Undo"
+        case .redo: return "Redo"
         default: return rawValue
         }
     }
@@ -81,6 +83,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .quickAdd: key = kVK_ANSI_N
         case .calendarToday: key = kVK_ANSI_T; flags |= shiftKey
         case .syncNow: key = kVK_ANSI_R
+        case .undo: key = kVK_ANSI_Z
+        case .redo: key = kVK_ANSI_Z; flags |= shiftKey
         case .panelMode: key = kVK_ANSI_E; flags |= shiftKey
         }
         return Shortcut(keyCode: UInt32(key), modifiers: UInt32(flags))

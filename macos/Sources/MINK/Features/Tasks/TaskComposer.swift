@@ -11,6 +11,7 @@ struct ComposerRequest: Identifiable, Equatable {
     var listId: String?
     var target: Target
     var initialName = ""
+    var duplicate: TaskItem?
 }
 
 /// The Add Task popup, adapted from Android's `TaskFormSheet`: name, priority chips (tap
@@ -203,7 +204,8 @@ struct TaskComposer: View {
         guard !loaded else { return }
         loaded = true
         reminders = model.reminders(for: editing?.id, habit: false)
-        if let t = editing {
+        if let t = editing ?? request.duplicate {
+            if request.duplicate != nil { reminders = model.reminders(for: t.id, habit: false) }
             name = t.name; notes = t.notes; priority = t.priority; listId = t.listId; date = t.dueDate; time = t.dueTime
         } else {
             name = request.initialName
