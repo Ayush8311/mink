@@ -14,9 +14,9 @@ Optional ZIP packaging uses `ditto -c -k --sequesterRsrc --keepParent MINK.app M
 
 ## Android and web artifacts
 
-The Android workflow builds a test APK or a signed release APK and AAB. A release requires the historical signing key in Actions Secrets and the verified release certificate fingerprint. The workflow checks the APK before artifact promotion. Use the APK for direct installation. Compare version code and certificate against the previous public release and run an upgrade test before publishing.
+The Android workflow builds a test APK or a signed release APK and AAB. A verified `android-v*` tag on the Phase 2 release history can request signed artifacts without publishing them. A release requires the historical signing key in Actions Secrets and the verified release certificate fingerprint. The workflow checks the APK before artifact promotion. Use the APK for direct installation. Compare version code and certificate against the previous public release and run an upgrade test before publishing.
 
-The manual web release workflow tests and packages the tagged static build and creates a draft. GitHub Pages still deploys via its existing workflow and trigger setting. The project-path deployment preserves the original PWA ID. Use `npm run build && npm run verify` to build for self-hosting.
+The manual web release workflow tests and packages the tagged static build and creates a draft. GitHub Pages still deploys via its existing workflow and trigger setting. The project-path deployment preserves the original PWA ID. The renamed Pages URL currently serves the previous main deployment. Promote the updated web build after verification. Use `npm run build && npm run verify` to build for self-hosting.
 
 ## Draft verification and rollback
 

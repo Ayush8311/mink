@@ -3,6 +3,8 @@
 name: Android APK (native)
 
 on:
+  push:
+    tags: ['android-v*']
   workflow_dispatch:
     inputs:
       variant:
@@ -19,8 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VARIANT: ${{ inputs.variant }}
-  ARTIFACT: mink-android-${{ inputs.variant }}
+  VARIANT: ${{ github.event_name == 'push' && 'release' || inputs.variant }}
+  ARTIFACT: mink-android-${{ github.event_name == 'push' && 'release' || inputs.variant }}
   APK_DIR: apk-out
 
 jobs:
@@ -32,6 +34,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Validate Android tag
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          [[ "$TAG" == "android-v$version" || "$TAG" == "android-v$version-"* ]]
+          git merge-base --is-ancestor HEAD origin/release/phase-2
 
       - name: Check release configuration
         if: env.VARIANT == 'release'
