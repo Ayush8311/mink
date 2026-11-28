@@ -213,6 +213,7 @@ class SyncEngine(
 
     private fun listJson(l: TaskListEntity, userId: String) = buildJsonObject {
         put("user_id", userId); put("id", l.id); put("name", l.name); put("created_at", l.createdAt)
+        l.color?.let { put("color", it) }
         put("position", l.position); put("deleted", l.deleted); put("updated_at", l.updatedAt)
     }
 
@@ -314,7 +315,7 @@ class SyncEngine(
         val local = db.taskLists().get(id)
         val remote = TaskListEntity(
             id, r.str("name") ?: return false, r.long("created_at") ?: 0, r.dbl("position") ?: 0.0,
-            r.bool("deleted") ?: false, r.long("updated_at") ?: 0, dirty = false,
+            r.bool("deleted") ?: false, r.long("updated_at") ?: 0, dirty = false, color = r.str("color"),
         )
         if (!resolve(local, local?.deleted ?: false, local?.dirty ?: false, local?.updatedAt ?: 0, remote.deleted, remote.updatedAt)) return false
         if (local != null && local == remote.copy(dirty = local.dirty)) {

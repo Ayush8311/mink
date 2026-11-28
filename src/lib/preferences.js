@@ -36,10 +36,6 @@ export const TASK_RETENTIONS = ['never', '1d', '2d', '7d', '30d'];
 export const DEFAULT_TASK_RETENTION = '2d';
 export const RETENTION_MS = { '1d': 24 * 3600e3, '2d': 48 * 3600e3, '7d': 7 * 24 * 3600e3, '30d': 30 * 24 * 3600e3 };
 
-// Landscape split view (Tasks | Habits). Off by default.
-export const SPLIT_ORDERS = ['tasks-habits', 'habits-tasks'];
-export const DEFAULT_SPLIT_ORDER = 'tasks-habits';
-
 // The same keys and values the Android app syncs (user_settings), so every
 // preference means the same thing on every device.
 const CHOICES = {
@@ -51,24 +47,29 @@ const CHOICES = {
   pageOrder: PAGE_ORDERS,
   sections: SECTIONS,
   taskRetention: TASK_RETENTIONS,
-  splitOrder: SPLIT_ORDERS,
 };
 
 /** Whether `value` is valid for preference `key`. */
 export function isPreferenceValue(key, value) {
+  if (key === 'notifyNewTasks' || key === 'notifyNewHabits') return typeof value === 'boolean';
+  if (/^reminder\.(task|habit)\.[0-9a-f]{64}$/.test(key)) {
+    return value && typeof value.enabled === 'boolean' && Array.isArray(value.reminders);
+  }
   if (key in CHOICES) return CHOICES[key].includes(value);
-  if (key === 'splitLandscape') return typeof value === 'boolean';
   if (key === 'retentionSince') return Number.isFinite(value) && value > 0;
   return false;
 }
 
-export const PREFERENCE_KEYS = [...Object.keys(CHOICES), 'splitLandscape', 'retentionSince'];
+// The landscape split view was removed in 2.0: older 'splitLandscape' and
+// 'splitOrder' values (saved, synced or in backups) are not known keys any more, so
+// they're dropped on load and every device opens in a normal page layout.
+export const PREFERENCE_KEYS = [...Object.keys(CHOICES), 'retentionSince', 'notifyNewTasks', 'notifyNewHabits'];
 
 /** Only known values are kept; an older save or backup without preferences gives {}. */
 export function sanitizePreferences(input) {
   const preferences = {};
   if (input && typeof input === 'object') {
-    for (const key of PREFERENCE_KEYS) if (isPreferenceValue(key, input[key])) preferences[key] = input[key];
+    for (const key of Object.keys(input)) if (isPreferenceValue(key, input[key])) preferences[key] = input[key];
   }
   return preferences;
 }
@@ -81,8 +82,6 @@ export const getAddBarOrder = (preferences) => preferences?.addBarOrder ?? DEFAU
 export const getPageOrder = (preferences) => preferences?.pageOrder ?? DEFAULT_PAGE_ORDER;
 export const getSections = (preferences) => preferences?.sections ?? DEFAULT_SECTIONS;
 export const getTaskRetention = (preferences) => preferences?.taskRetention ?? DEFAULT_TASK_RETENTION;
-export const getSplitLandscape = (preferences) => preferences?.splitLandscape === true;
-export const getSplitOrder = (preferences) => preferences?.splitOrder ?? DEFAULT_SPLIT_ORDER;
 export const showsHabits = (preferences) => getSections(preferences) !== 'tasks';
 export const showsTasks = (preferences) => getSections(preferences) !== 'habits';
 

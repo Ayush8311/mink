@@ -4,4 +4,21 @@
     <color name="mink_background">#F6F5F1</color>
     <color name="mink_accent">#4A9466</color>
     <color name="widget_surface">#FFFFFF</color>
+    <!-- Widget picker previews (the app's light palette). -->
+    <color name="widget_text">#1D1D1F</color>
+    <color name="widget_text2">#6E6E73</color>
+    <color name="widget_text3">#A1A1A6</color>
+    <color name="widget_fill">#F0EFEA</color>
+    <color name="widget_accent">#4A9466</color>
+    <color name="widget_accent_soft">#E4F0E7</color>
+    <color name="widget_priority_medium_soft">#FBF3D5</color>
+    <color name="widget_priority_low_soft">#EAF1FA</color>
+    <color name="widget_sample_sage">#5B9A70</color>
+    <color name="widget_sample_sage_soft">#E8F1EB</color>
+    <color name="widget_sample_sage_ink">#558E68</color>
+    <color name="widget_sample_ocean">#4F7EA8</color>
+    <color name="widget_sample_ocean_soft">#E6EDF3</color>
+    <color name="widget_sample_ocean_ink">#4F7EA8</color>
+    <color name="widget_sample_clay_soft">#F6ECE7</color>
+    <color name="widget_sample_clay_ink">#BC7656</color>
 </resources>

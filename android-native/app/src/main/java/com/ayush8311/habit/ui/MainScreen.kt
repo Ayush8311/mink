@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -52,6 +54,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -87,8 +90,8 @@ import com.ayush8311.habit.ui.screens.TasksScreen
 import com.ayush8311.habit.ui.screens.completedSection
 import com.ayush8311.habit.ui.screens.orderedFrom
 import com.ayush8311.habit.ui.screens.pendingSection
+import com.ayush8311.habit.ui.screens.rememberLingeringTasks
 import com.ayush8311.habit.ui.sheets.AccountSheet
-import com.ayush8311.habit.ui.sheets.AddNewSheet
 import com.ayush8311.habit.ui.sheets.HabitFormSheet
 import com.ayush8311.habit.ui.sheets.ListFormSheet
 import com.ayush8311.habit.ui.sheets.PostponeSheet
@@ -114,6 +117,7 @@ data class PlatformActions(
     val importBackup: () -> Unit,
     val addWidget: (habits: Boolean) -> Unit,
     val canPinWidgets: Boolean,
+    val notificationSettings: () -> Unit,
 )
 
 @Composable
@@ -142,17 +146,10 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
     val combined = settings.pageLayout == PageLayout.COMBINED && settings.sections == Sections.BOTH
     val visibleTabs = vm.visibleTabs(settings)
     val currentTab = tab.takeIf { it in visibleTabs } ?: visibleTabs.first()
-    val split = landscape && settings.splitLandscape && settings.sections == Sections.BOTH && !combined &&
-        (currentTab == Tabs.TASKS || currentTab == Tabs.HABITS)
     val listOpen = openList != null && lists.any { it.id == openList }
-    val showAddBar = currentTab == Tabs.TASKS || currentTab == Tabs.HABITS
-    val single: AddKind? = when {
-        settings.sections == Sections.HABITS -> AddKind.HABIT
-        settings.sections == Sections.TASKS -> AddKind.TASK
-        // Inside a task list only tasks can be added there.
-        (currentTab == Tabs.TASKS || split) && listOpen -> AddKind.TASK
-        else -> null
-    }
+    // The Add bar adds tasks only, on the pages that show tasks. Habits are added with
+    // the Habit page's own + button, so no page offers two ways to add a habit.
+    val showAddBar = settings.sections.showsTasks && (currentTab == Tabs.TASKS || (combined && currentTab == Tabs.HABITS))
 
     // One scroll position per page: kept across tab switches, rotation and process death.
     val states = mapOf(
@@ -196,12 +193,9 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
 
     fun addNew(kind: AddKind) {
         when (kind) {
-            AddKind.HABIT -> {
-                if (!combined && !split && Tabs.HABITS in visibleTabs) vm.selectTab(Tabs.HABITS)
-                vm.show(Overlay.HabitForm(null))
-            }
+            AddKind.HABIT -> vm.show(Overlay.HabitForm(null))
             AddKind.TASK -> {
-                if (!combined && !split && Tabs.TASKS in visibleTabs) vm.selectTab(Tabs.TASKS)
+                if (!combined && Tabs.TASKS in visibleTabs) vm.selectTab(Tabs.TASKS)
                 // A new task from inside an open list goes into that list.
                 vm.show(Overlay.TaskForm(null, listId = if (listOpen) openList else null))
             }
@@ -209,7 +203,10 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
     }
 
     val layoutDirection = LocalLayoutDirection.current
-    val navHeight = if (rail) 0.dp else 56.dp
+    // The bottom bar's own height (without the system inset), as measured; it grows
+    // with the font scale instead of clipping its labels.
+    var measuredNav by remember { mutableStateOf(NavBarMinHeight) }
+    val navHeight = if (rail) 0.dp else measuredNav
     val addBarSpace = if (showAddBar) 62.dp + 12.dp else 0.dp
     val systemInsets = WindowInsets.statusBars.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout).asPaddingValues()
     val contentPadding = PaddingValues(
@@ -254,17 +251,7 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
                         }
                     }
                 }
-                if (split) {
-                    val left = if (settings.splitTasksLeft) Tabs.TASKS else Tabs.HABITS
-                    val right = if (left == Tabs.TASKS) Tabs.HABITS else Tabs.TASKS
-                    Row(Modifier.fillMaxSize()) {
-                        page(left, Modifier.weight(1f))
-                        Box(Modifier.width(0.5.dp).fillMaxHeight().background(colors.borderStrong))
-                        page(right, Modifier.weight(1f))
-                    }
-                } else {
-                    page(currentTab, Modifier.fillMaxWidth())
-                }
+                page(currentTab, Modifier.fillMaxWidth())
 
                 androidx.compose.animation.AnimatedVisibility(
                     showAddBar,
@@ -274,8 +261,8 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
                 ) {
                     AddActionBar(
                         tasksFirst = settings.addBarTasksFirst,
-                        single = single,
-                        onTap = { vm.show(Overlay.AddNew) },
+                        single = AddKind.TASK,
+                        onTap = { addNew(AddKind.TASK) },
                         onAdd = ::addNew,
                         modifier = Modifier.widthIn(max = 680.dp),
                     )
@@ -283,9 +270,11 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
             }
         }
         if (!rail) {
+            val density = LocalDensity.current
             BottomNav(
                 visibleTabs.map { tabItem(it, combined) }, currentTab,
                 Modifier.align(Alignment.BottomCenter),
+                onBarHeight = { px -> with(density) { px.toDp() }.let { if (it != measuredNav) measuredNav = it } },
             ) { id -> selectOrTop(vm, id, currentTab, states, scope) }
         }
         // Content scrolls under a near-opaque status-bar scrim, never behind the clock.
@@ -313,7 +302,7 @@ fun MainScreen(vm: MinkViewModel, platform: PlatformActions) {
         )
     }
 
-    Overlays(vm, overlay, confirmation, habits, completions, tasks, lists, today, settings.addBarTasksFirst, auth, ::addNew)
+    Overlays(vm, overlay, confirmation, habits, completions, tasks, lists, today, auth)
 }
 
 private fun selectOrTop(vm: MinkViewModel, id: String, current: String, states: Map<String, LazyListState>, scope: kotlinx.coroutines.CoroutineScope) {
@@ -346,8 +335,10 @@ private fun HabitsPage(
         HabitsScreen(habits, completions, today, state, padding, habitActions)
         return
     }
-    val pending = tasks.filter { !it.isDone }
-    val done = tasks.filter { it.isDone }
+    val lingering = rememberLingeringTasks()
+    val rowActions = remember(taskActions, lingering) { lingering.wrap(taskActions) }
+    val pending = lingering.pending(tasks)
+    val done = lingering.completed(tasks)
     val order = rememberReorderList(pending.map { it.id }, "ctask:", vm::reorderTasks)
     var showCompleted by rememberSaveable { mutableStateOf(false) }
     val listNames = remember(lists) { lists.associate { it.id to it.name } }
@@ -356,11 +347,11 @@ private fun HabitsPage(
         combined = true, tasksFirst = tasksFirst, hasTasks = tasks.isNotEmpty(), extraReorder = listOf(order),
         tasksContent = { editing, reorder ->
             pendingSection(
-                "ctask:", "Tasks", order.orderedFrom(pending), today, editing, reorder, listNames, taskActions,
-                empty = { NoteCard(R.drawable.ic_list_todo, if (tasks.isEmpty()) "No tasks yet. Swipe the bar towards Task to add one." else "All caught up.") },
+                "ctask:", "Tasks", order.orderedFrom(pending), today, editing, reorder, listNames, rowActions,
+                empty = { NoteCard(R.drawable.ic_list_todo, if (tasks.isEmpty()) "No tasks yet. Use the bar below to add one." else "All caught up.") },
                 topPadding = 32.dp,
             )
-            completedSection("cdone:", done, showCompleted, { showCompleted = !showCompleted }, today, listNames, taskActions)
+            completedSection("cdone:", done, showCompleted, { showCompleted = !showCompleted }, today, listNames, rowActions)
         },
     )
 }
@@ -377,8 +368,6 @@ private fun settingsActions(vm: MinkViewModel, platform: PlatformActions, comple
     setOpeningPage = vm::setOpeningPage,
     setCombinedTasksFirst = vm::setCombinedTasksFirst,
     setAddBarTasksFirst = vm::setAddBarTasksFirst,
-    setSplitLandscape = vm::setSplitLandscape,
-    setSplitTasksLeft = vm::setSplitTasksLeft,
     openAccount = { vm.show(Overlay.Account) },
     signOut = {
         vm.viewModelScopeLaunch {
@@ -395,6 +384,7 @@ private fun settingsActions(vm: MinkViewModel, platform: PlatformActions, comple
         }
     },
     syncNow = vm::syncNow,
+    notificationSettings = platform.notificationSettings,
     addWidget = platform.addWidget,
     exportBackup = platform.exportBackup,
     importBackup = platform.importBackup,
@@ -422,13 +412,10 @@ private fun Overlays(
     tasks: List<com.ayush8311.habit.domain.TaskItem>,
     lists: List<com.ayush8311.habit.domain.TaskList>,
     today: String,
-    tasksFirst: Boolean,
     auth: AuthState,
-    addNew: (AddKind) -> Unit,
 ) {
     when (overlay) {
         null -> Unit
-        Overlay.AddNew -> AddNewSheet(tasksFirst, { addNew(AddKind.HABIT) }, { addNew(AddKind.TASK) }, vm::dismissOverlay)
         is Overlay.HabitForm -> {
             val habit = overlay.habitId?.let { id -> habits.firstOrNull { it.id == id } }
             if (overlay.habitId == null || habit != null) {
@@ -491,7 +478,7 @@ private fun Overlays(
 }
 
 @Composable
-private fun BottomNav(items: List<TabItem>, selected: String, modifier: Modifier, onSelect: (String) -> Unit) {
+private fun BottomNav(items: List<TabItem>, selected: String, modifier: Modifier, onBarHeight: (Int) -> Unit, onSelect: (String) -> Unit) {
     val colors = Mink.colors
     val haptics = LocalHapticFeedback.current
     Column(
@@ -501,7 +488,17 @@ private fun BottomNav(items: List<TabItem>, selected: String, modifier: Modifier
             .drawBehind { drawLine(colors.borderStrong, Offset(0f, 0f), Offset(size.width, 0f), 0.5.dp.toPx()) }
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
     ) {
-        Row(Modifier.fillMaxWidth().widthIn(max = 640.dp).height(56.dp).align(Alignment.CenterHorizontally)) {
+        // No fixed height: equal room above the icons and below the labels, and the
+        // bar grows with large font sizes instead of clipping them.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .heightIn(min = NavBarMinHeight)
+                .height(IntrinsicSize.Min)
+                .align(Alignment.CenterHorizontally)
+                .onSizeChanged { onBarHeight(it.height) },
+        ) {
             items.forEach { item ->
                 val active = item.id == selected
                 Column(
@@ -515,17 +512,21 @@ private fun BottomNav(items: List<TabItem>, selected: String, modifier: Modifier
                         .semantics {
                             this.selected = active
                             contentDescription = item.label
-                        },
+                        }
+                        .padding(top = 10.dp, bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
                     MinkIcon(item.icon, if (active) colors.accent else colors.text3, 22.dp)
-                    Text(item.label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (active) colors.accent else colors.text3, modifier = Modifier.padding(top = 2.dp))
+                    Text(item.label, style = NavLabel, color = if (active) colors.accent else colors.text3, maxLines = 1, softWrap = false)
                 }
             }
         }
     }
 }
+
+private val NavBarMinHeight = 64.dp
+private val NavLabel = androidx.compose.ui.text.TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium)
 
 @Composable
 private fun NavRail(items: List<TabItem>, selected: String, onSelect: (String) -> Unit) {
@@ -533,10 +534,12 @@ private fun NavRail(items: List<TabItem>, selected: String, onSelect: (String) -
     Column(
         Modifier
             .fillMaxHeight()
-            .width(88.dp)
             .background(colors.bg)
             .drawBehind { drawLine(colors.borderStrong, Offset(size.width, 0f), Offset(size.width, size.height), 0.5.dp.toPx()) }
-            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.statusBars).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
+            // Insets first, then the width: a camera cutout on the left side adds to the
+            // rail instead of squeezing its labels.
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.statusBars).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+            .width(88.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -552,7 +555,7 @@ private fun NavRail(items: List<TabItem>, selected: String, onSelect: (String) -
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 MinkIcon(item.icon, if (active) colors.accent else colors.text3, 22.dp)
-                Text(item.label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (active) colors.accent else colors.text3, maxLines = 1, softWrap = false)
+                Text(item.label, style = NavLabel, color = if (active) colors.accent else colors.text3, maxLines = 1, softWrap = false, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }

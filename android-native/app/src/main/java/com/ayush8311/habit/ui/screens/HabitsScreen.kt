@@ -58,7 +58,8 @@ import com.ayush8311.habit.domain.Streaks
 import com.ayush8311.habit.domain.TaskItem
 import com.ayush8311.habit.domain.TaskList
 import com.ayush8311.habit.ui.components.ButtonVariant
-import com.ayush8311.habit.ui.components.DashedAction
+import com.ayush8311.habit.ui.components.CircleIconButton
+import com.ayush8311.habit.ui.components.IconButtonVariant
 import com.ayush8311.habit.ui.components.EmptyState
 import com.ayush8311.habit.ui.components.GroupPosition
 import com.ayush8311.habit.ui.components.HabitCheck
@@ -150,17 +151,16 @@ fun HabitsScreen(
     LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         if (combined) {
             item(key = "header") {
-                CompactHeader(today, due, doneDue, isEditing, habits.isNotEmpty() || hasTasks, { editing = !editing }, actions.openCalendar)
+                CompactHeader(today, due, doneDue, isEditing, habits.isNotEmpty() || hasTasks, { editing = !editing }, actions.openCalendar, actions.add)
             }
         } else {
             item(key = "header") {
                 ScreenHeader(
                     title = "Habit",
                     eyebrow = Dates.formatFullDateWithYear(today),
-                    actions = if (habits.isNotEmpty()) {
-                        { PillButton(if (isEditing) "Done" else "Edit", { editing = !editing }, variant = ButtonVariant.TERTIARY) }
-                    } else {
-                        null
+                    actions = {
+                        if (habits.isNotEmpty()) PillButton(if (isEditing) "Done" else "Edit", { editing = !editing }, variant = ButtonVariant.TERTIARY)
+                        AddHabitButton(actions.add)
                     },
                 )
             }
@@ -189,8 +189,7 @@ private fun LazyListScope.habitSection(
                 EmptyState(
                     icon = R.drawable.ic_sun_medium,
                     title = "Nothing to track yet",
-                    message = "Add one small habit you’d like to do most days.",
-                    action = { PillButton("Add a habit", actions.add, icon = R.drawable.ic_plus) },
+                    message = "Tap + above to add one small habit you’d like to do most days.",
                 )
             }
         }
@@ -206,9 +205,13 @@ private fun LazyListScope.habitSection(
             }
         }
     }
-    if (editing) {
-        item(key = "habits-add") { DashedAction("Add habit", R.drawable.ic_plus, actions.add, Modifier.padding(top = 12.dp)) }
-    }
+}
+
+/** The Habit page's one way to add a habit: a green + in the header. */
+@Composable
+private fun AddHabitButton(onClick: () -> Unit) {
+    // 44 dp circle, the same size and green as MINK's other primary icon buttons.
+    CircleIconButton(R.drawable.ic_plus, "Add habit", onClick, variant = IconButtonVariant.PRIMARY, size = 44.dp, iconSize = 22.dp)
 }
 
 @Composable
@@ -314,7 +317,7 @@ private fun TodaySummary(due: Int, doneDue: Int, insight: String) {
 
 /** Combined page header: date (opens the calendar) · small ring · Edit. */
 @Composable
-private fun CompactHeader(today: String, due: Int, doneDue: Int, editing: Boolean, canEdit: Boolean, onToggleEdit: () -> Unit, onOpenCalendar: () -> Unit) {
+private fun CompactHeader(today: String, due: Int, doneDue: Int, editing: Boolean, canEdit: Boolean, onToggleEdit: () -> Unit, onOpenCalendar: () -> Unit, onAddHabit: () -> Unit) {
     val colors = Mink.colors
     Row(Modifier.fillMaxWidth().padding(start = 0.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -332,5 +335,6 @@ private fun CompactHeader(today: String, due: Int, doneDue: Int, editing: Boolea
         Box(Modifier.width(84.dp), contentAlignment = Alignment.CenterEnd) {
             if (canEdit) PillButton(if (editing) "Done" else "Edit", onToggleEdit, variant = ButtonVariant.TERTIARY)
         }
+        AddHabitButton(onAddHabit)
     }
 }

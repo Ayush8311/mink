@@ -45,10 +45,11 @@ produces an unsigned or debug-signed "release".
 
 ```bash
 cd android-native
-./gradlew testDebugUnitTest      # 50 JVM unit tests (Robolectric): sync, migration, tasks, widgets
+./gradlew testDebugUnitTest      # 55 JVM unit tests (Robolectric): sync, migration, settings, tasks, widgets
 ./gradlew lintDebug              # Android lint (report: app/build/reports/lint-results-debug.html)
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleStaging        # app/build/outputs/apk/staging/app-staging.apk
+../scripts/check-widget-classes.sh app/build/outputs/mapping/staging/mapping.txt   # R8 kept both widget types
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -109,8 +110,8 @@ isn't debuggable.
 | Actions → *Android APK (native)* → Run workflow → `debug` | debug | workflow artifact `mink-android-debug` |
 | … → `release` | signed release | workflow artifact `mink-android-release` only |
 
-Every run: `npm ci`, web tests, native unit tests and lint, build, then
-`scripts/android-apk.sh` verification; a second job downloads the artifact and
+Every run: `npm ci`, web tests, native unit tests and lint, build, the R8 widget-class
+check (release), then `scripts/android-apk.sh` verification; a second job downloads the artifact and
 verifies it again. Release runs fail (never fall back) when a signing secret, the
 certificate variable or the Supabase values are missing, when the password doesn't
 open the keystore, or when the APK's certificate isn't the MINK one. The log prints

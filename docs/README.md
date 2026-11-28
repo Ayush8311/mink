@@ -9,6 +9,8 @@
 | [WIDGETS.md](WIDGETS.md) | Home-screen widgets: setup, behaviour, live updates, troubleshooting |
 | [ANDROID.md](ANDROID.md) | App identity, versioning, local builds, signing, CI and the release procedure |
 | [PERFORMANCE.md](PERFORMANCE.md) | Measured start-up and frame times, and how to repeat them |
+| [DESKTOP.md](DESKTOP.md) | The Windows (WinUI 3) and Linux (GTK 4) apps: architecture, shared rules and fixtures, platform integration, limitations |
+| [DESKTOP-TESTING.md](DESKTOP-TESTING.md) | What was tested on Windows and Linux, what wasn't, and the manual test list |
 
 No document contains passwords, keys or other secrets, and none should: signing
 material lives in GitHub secrets and a password manager, Supabase admin credentials

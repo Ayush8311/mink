@@ -7,6 +7,9 @@ backend:
 |---|---|---|---|
 | Web app (desktop and mobile browsers, installable PWA) | `src/` (React + Vite) | LocalStorage | static site (`dist/`) |
 | Android app (MINK 2.0) | `android-native/` (Kotlin, Jetpack Compose, Room, Glance) | Room (SQLite) | APK `com.ayush8311.habit` |
+| macOS app | `macos/` (Swift, SwiftUI in AppKit) | SQLite | `MINK.app` / DMG |
+| Windows app | `windows/` (C#, WinUI 3; see [DESKTOP.md](DESKTOP.md)) | SQLite | MSIX |
+| Linux app | `linux/` (Rust, GTK 4 + libadwaita; see [DESKTOP.md](DESKTOP.md)) | SQLite | .deb, Flatpak |
 | Legacy Android app (MINK 1.x) | `android/` + `capacitor.config.json` (the web app in a WebView) | WebView LocalStorage + SharedPreferences mirror | APK `com.ayush8311.habit` (1.0.1 and earlier) |
 
 Both current clients are **local-first**: every change is saved on the device at

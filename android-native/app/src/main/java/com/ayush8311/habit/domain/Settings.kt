@@ -37,7 +37,11 @@ data class AppSettings(
     val combinedTasksFirst: Boolean = true,
     /** Separate pages: the page the app opens on ('tasks' or 'today'). */
     val openingPage: String = "tasks",
-    /** Add new bar: task on the left. */
+    /**
+     * Add bar (Tasks): the task side is on the left, so it slides right → left.
+     * Off (default): the task side is on the right and it slides left → right.
+     * Stored under the existing "addBarOrder" key, so current choices carry over.
+     */
     val addBarTasksFirst: Boolean = false,
     /** Tab bar: Tasks before Habit. */
     val pageTasksFirst: Boolean = true,
@@ -45,10 +49,9 @@ data class AppSettings(
     val taskRetention: TaskRetention = TaskRetention.TWO_DAYS,
     /** When retention started on this account (epoch ms); older completions count from here. */
     val retentionSince: Long? = null,
-    /** Landscape: Tasks and Habits side by side. Off by default. */
-    val splitLandscape: Boolean = false,
-    /** Split landscape: Tasks on the left. */
-    val splitTasksLeft: Boolean = true,
+    // The landscape split view was removed in 2.0. Older "splitLandscape" and
+    // "splitOrder" rows (local, synced or in backups) are simply not read, so every
+    // upgrade opens in the normal page layout and nothing else changes.
 ) {
     companion object {
         const val THEME = "theme"
@@ -60,8 +63,6 @@ data class AppSettings(
         const val SECTIONS = "sections"
         const val TASK_RETENTION = "taskRetention"
         const val RETENTION_SINCE = "retentionSince"
-        const val SPLIT_LANDSCAPE = "splitLandscape"
-        const val SPLIT_ORDER = "splitOrder"
 
         /** Builds settings from stored key → raw JSON values; unknown values fall back to defaults. */
         fun from(values: Map<String, String>): AppSettings {
@@ -77,8 +78,6 @@ data class AppSettings(
                 sections = Sections.entries.firstOrNull { it.id == str(SECTIONS) } ?: d.sections,
                 taskRetention = TaskRetention.entries.firstOrNull { it.id == str(TASK_RETENTION) } ?: d.taskRetention,
                 retentionSince = str(RETENTION_SINCE)?.toDoubleOrNull()?.toLong(),
-                splitLandscape = str(SPLIT_LANDSCAPE)?.let { it == "true" } ?: d.splitLandscape,
-                splitTasksLeft = str(SPLIT_ORDER)?.let { it != "habits-tasks" } ?: d.splitTasksLeft,
             )
         }
 

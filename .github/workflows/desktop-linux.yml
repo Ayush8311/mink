@@ -1,0 +1,77 @@
+# Builds MINK for Linux (linux/): Rust, GTK 4 and libadwaita.
+#
+#   Push or pull request touching linux/ or shared/ → core tests, a .deb for x64 and arm64 (built
+#     on Ubuntu 24.04, the oldest supported platform), install/upgrade/remove tests on clean
+#     Ubuntu 24.04 and Debian 13, and a Flatpak bundle (x64).
+#   Actions → Desktop (Linux) → Run workflow → the same, by hand.
+#
+# Artifacts only: this workflow never creates or edits a GitHub Release.
+# Repository variables (public values, same as the web app):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY  (without them the build is local-only)
+
+name: Desktop (Linux)
+
+on:
+  push:
+    paths: ['linux/**']
+  pull_request:
+    paths: ['linux/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb:
+    if: vars.ENABLE_LINUX_BUILDS == 'true'
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      MINK_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      MINK_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the .deb (tests run inside)
+        run: |
+          OLD=1 NEW=$(git rev-list --count HEAD)
+          MINK_BUILD_NUMBER=$OLD linux/packaging/build-deb.sh
+          MINK_BUILD_NUMBER=$NEW linux/packaging/build-deb.sh
+          echo "OLD=$OLD" >> $GITHUB_ENV
+          echo "NEW=$NEW" >> $GITHUB_ENV
+      - name: Install, upgrade and remove on clean systems
+        run: |
+          ARCH=$(dpkg --print-architecture)
+          for image in ubuntu:24.04 debian:trixie; do
+            echo "### $image"
+            linux/packaging/test-install.sh $image linux/dist/mink_1.0.0-${OLD}_$ARCH.deb linux/dist/mink_1.0.0-${NEW}_$ARCH.deb \
+              | grep -E '^(==|Status|Version|files|launch|database|data kept|removed|no files)'
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mink-linux-deb-${{ matrix.runner }}
+          path: |
+            linux/dist/mink_*-${{ env.NEW }}_*.deb
+            linux/dist/mink_*-${{ env.NEW }}_*.deb.sha256
+          if-no-files-found: error
+
+  flatpak:
+    if: vars.ENABLE_LINUX_BUILDS == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: mink.flatpak
+          manifest-path: linux/packaging/com.ayush8311.Mink.yml
+          cache-key: flatpak-builder-${{ github.sha }}

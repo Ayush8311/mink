@@ -1,36 +1,8 @@
-# Builds the native MINK Android app (Kotlin + Jetpack Compose, android-native/).
-#
-#   Push a version tag (git push origin v2.0.0)
-#     → tests, then a SIGNED release APK attached to the GitHub Release for that tag
-#       as habit-v2.0.0.apk (+ .sha256), the same asset name 1.x used, so users find
-#       updates where they always have. The release itself is created by release.yml;
-#       this workflow waits for it and never creates a second one or replaces a file.
-#   Actions → Android APK (native) → Run workflow
-#     → "debug":   test APK (com.ayush8311.habit.debug, installs alongside), artifact only
-#     → "release": signed APK as a workflow artifact only (nothing is attached)
-#
-# A release build is never unsigned, never debug-signed and never signed with any
-# key other than the MINK release key: missing secrets fail the run, Gradle refuses
-# to assemble a release without a signing config, and scripts/android-apk.sh checks
-# the certificate against ANDROID_SIGNING_CERT_SHA256. There is no fallback.
-#
-# Required repository secrets for release builds (docs/ANDROID.md → Signing):
-#   ANDROID_KEYSTORE_BASE64   the existing release keystore (.jks), base64-encoded
-#   ANDROID_KEYSTORE_PASSWORD keystore password
-#   ANDROID_KEY_ALIAS         key alias inside the keystore
-#   ANDROID_KEY_PASSWORD      key password
-# Required repository variables (or secrets of the same name):
-#   ANDROID_SIGNING_CERT_SHA256    the release certificate's SHA-256 fingerprint
-#   VITE_SUPABASE_URL              Supabase project URL (public)
-#   VITE_SUPABASE_PUBLISHABLE_KEY  Supabase publishable key (public; never a secret key)
-# Without the Supabase values the app would build with sync switched off, so
-# release builds fail instead.
-
+# Manual builds. Repository signing secrets are available only to trusted release operators.
+# The signed APK is checked against the historical release certificate before promotion.
 name: Android APK (native)
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       variant:
@@ -47,8 +19,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VARIANT: ${{ github.event_name == 'push' && 'release' || inputs.variant }}
-  ARTIFACT: mink-android-${{ github.event_name == 'push' && 'release' || inputs.variant }}
+  VARIANT: ${{ inputs.variant }}
+  ARTIFACT: mink-android-${{ inputs.variant }}
   APK_DIR: apk-out
 
 jobs:
@@ -56,26 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Validate version tag
-        if: github.event_name == 'push'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::'$TAG' is not a version tag like v2.0.0 or v2.0.0-rc.1"; exit 1
-          fi
-          version=$(node -p "require('./package.json').version")
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::Tag $TAG does not match package.json version $version"; exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$TAG must point at a commit on main"; exit 1
-          fi
 
       - name: Check release configuration
         if: env.VARIANT == 'release'
@@ -110,22 +66,22 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
 
       # Validates the Gradle wrapper checksum and caches Gradle downloads.
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v4
 
       # The web app's sync model and the native app follow the same rules.
       - run: npm ci
@@ -158,10 +114,16 @@ jobs:
               echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore in ANDROID_KEYSTORE_BASE64, or ANDROID_KEY_ALIAS is not in it."
               exit 1
             fi
-            ./gradlew --no-daemon assembleRelease
+            ./gradlew --no-daemon assembleRelease bundleRelease
           else
             ./gradlew --no-daemon assembleDebug
           fi
+
+      # Minified builds only: R8 must keep the two widget types as separate classes
+      # (merged, Tasks widgets were redrawn as Habits widgets).
+      - name: Check widget classes survived R8
+        if: env.VARIANT == 'release'
+        run: scripts/check-widget-classes.sh android-native/app/build/outputs/mapping/release/mapping.txt
 
       # Copies the APK into APK_DIR under its release name with a .sha256, and checks
       # signature, certificate, package name, version and debuggability.
@@ -172,9 +134,17 @@ jobs:
           src=android-native/app/build/outputs/apk/$VARIANT/app-$VARIANT.apk
           scripts/android-apk.sh package "$VARIANT" "$src" "$APK_DIR"
 
+      - name: Archive signed Android App Bundle
+        if: env.VARIANT == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mink-android-release-aab
+          path: android-native/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
       - name: Keep test and lint reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: mink-android-reports
           path: |
@@ -185,7 +155,7 @@ jobs:
 
       # Uploads only APK_DIR, which verification has checked holds exactly the APK and
       # its .sha256: no keystore or signing properties.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT }}
           path: ${{ env.APK_DIR }}/
@@ -198,24 +168,24 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v3
         with:
           packages: build-tools;36.0.0
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v4
         with:
           name: ${{ env.ARTIFACT }}
           path: ${{ env.APK_DIR }}
@@ -226,65 +196,4 @@ jobs:
         run: scripts/android-apk.sh verify "$VARIANT" "$APK_DIR"
 
       - name: Summary
-        run: |
-          apk=$(scripts/android-apk.sh name "$VARIANT")
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            echo "Verified $apk; the attach job adds it to the $GITHUB_REF_NAME release."
-          else
-            echo "Verified $apk. Manual build: download the '$ARTIFACT' artifact from this run's Summary page. Nothing is published."
-          fi
-
-  attach:
-    needs: verify-artifact
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # upload assets to the existing release
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@v7
-        with:
-          name: ${{ env.ARTIFACT }}
-          path: ${{ env.APK_DIR }}
-
-      - name: Check the downloaded files
-        run: |
-          apk=$(scripts/android-apk.sh name release)
-          [ "$apk" = "habit-$TAG.apk" ] || { echo "::error::Expected habit-$TAG.apk, not $apk"; exit 1; }
-          [ "$(cd "$APK_DIR" && LC_ALL=C ls -A)" = "$(printf '%s\n%s' "$apk" "$apk.sha256")" ] ||
-            { echo "::error::The artifact must contain exactly $apk and $apk.sha256"; exit 1; }
-          (cd "$APK_DIR" && sha256sum -c "$apk.sha256")
-
-      - name: Wait for the ${{ github.ref_name }} release
-        run: |
-          for attempt in $(seq 1 40); do
-            if gh release view "$TAG" >/dev/null 2>&1; then echo "Found release $TAG."; exit 0; fi
-            echo "Release $TAG not published yet (check $attempt of 40); waiting 30 s…"
-            sleep 30
-          done
-          echo "::error::Release $TAG does not exist after 20 minutes. Check the 'Release' workflow run for $TAG; once it has published the release, re-run this workflow's failed jobs."
-          exit 1
-
-      - name: Attach the APK
-        run: |
-          apk=$(scripts/android-apk.sh name release)
-          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          has() { grep -qxF "$1" <<<"$assets"; }
-          if has "$apk" && has "$apk.sha256"; then
-            echo "$apk and its checksum are already attached to $TAG; leaving the published files unchanged."
-            exit 0
-          fi
-          if has "$apk" || has "$apk.sha256"; then
-            echo "::error::$TAG has only one of $apk and $apk.sha256 attached. Not replacing a published file: check the release's assets by hand."
-            exit 1
-          fi
-          # No --clobber: an asset that appeared meanwhile makes this fail rather than be replaced.
-          gh release upload "$TAG" "$APK_DIR/$apk" "$APK_DIR/$apk.sha256"
-          echo "Attached $apk and $apk.sha256 to $TAG."
+        run: echo "Verified APK. Download the artifact from this run's Summary page."

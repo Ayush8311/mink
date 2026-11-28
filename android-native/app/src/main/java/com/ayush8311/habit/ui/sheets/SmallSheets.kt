@@ -49,7 +49,7 @@ import com.ayush8311.habit.ui.theme.Mink
 import com.ayush8311.habit.ui.theme.MinkType
 import kotlinx.coroutines.launch
 
-/** A large choice row (AddNewSheet / PostponeSheet). */
+/** A large choice row (PostponeSheet). */
 @Composable
 private fun ChoiceRow(@DrawableRes icon: Int, title: String, subtitle: String, onClick: () -> Unit, chevronRotation: Float = 0f) {
     val colors = Mink.colors
@@ -65,19 +65,6 @@ private fun ChoiceRow(@DrawableRes icon: Int, title: String, subtitle: String, o
             Text(subtitle, fontSize = 13.sp, color = colors.text2)
         }
         MinkIcon(R.drawable.ic_chevron_right, colors.text3, 18.dp, Modifier.rotate(chevronRotation))
-    }
-}
-
-/** "Add new": exactly two choices, in the order chosen in Settings. */
-@Composable
-fun AddNewSheet(tasksFirst: Boolean, onHabit: () -> Unit, onTask: () -> Unit, onDismiss: () -> Unit) {
-    MinkSheet(onDismiss) { close ->
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Add new", style = MinkType.sheetTitle, color = Mink.colors.text, modifier = Modifier.padding(bottom = 4.dp))
-            val habit: @Composable () -> Unit = { ChoiceRow(R.drawable.ic_repeat, "Habit", "Build a routine", { close(); onHabit() }) }
-            val task: @Composable () -> Unit = { ChoiceRow(R.drawable.ic_list_todo, "Task", "Get something done", { close(); onTask() }) }
-            if (tasksFirst) { task(); habit() } else { habit(); task() }
-        }
     }
 }
 

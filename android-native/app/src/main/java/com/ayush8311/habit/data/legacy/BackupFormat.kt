@@ -145,8 +145,7 @@ object BackupFormat {
             keep("pageOrder", setOf("tasks-first", "habits-first"))
             keep("sections", setOf("both", "habits", "tasks"))
             keep("taskRetention", setOf("never", "1d", "2d", "7d", "30d"))
-            keep("splitOrder", setOf("tasks-habits", "habits-tasks"))
-            (prefs?.get("splitLandscape") as? JsonPrimitive)?.booleanOrNull?.let { put("splitLandscape", it.toString()) }
+            // "splitLandscape" / "splitOrder" (removed split view) are dropped on import.
             (prefs?.get("retentionSince") as? JsonPrimitive)?.longOrNull?.let { put("retentionSince", it.toString()) }
         }
 

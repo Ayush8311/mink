@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -236,33 +238,49 @@ private fun StatTile(@DrawableRes icon: Int, label: String, value: String?, unit
     }
 }
 
-/** The last seven days as bars (completed of expected), today highlighted. */
+/**
+ * The last seven days as bars (completed of expected), today highlighted. Each day
+ * gets an equal column holding its bar (the column less the gap between bars) and
+ * its label (the whole column), so the labels line up under the bars and can't run
+ * past the card: "Today" was clipped when labels had only the bar's width. Labels
+ * that still don't fit (large font sizes) step down in size rather than clip.
+ */
 @Composable
 private fun WeekChart(points: List<Stats.DayPoint>, today: String) {
     val colors = Mink.colors
     val grow = remember { Animatable(0f) }
     LaunchedEffect(Unit) { grow.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
     val description = points.joinToString("; ") { "${Dates.formatWeekdayLong(it.key)}: ${it.done} of ${it.total}" }
-    Column(Modifier.padding(16.dp).semantics { contentDescription = description }) {
+    val gap = 12.dp
+    // Half a gap on each side of every column, so the outer bars sit 16dp in, as before.
+    Column(Modifier.padding(horizontal = 16.dp - gap / 2, vertical = 16.dp).semantics { contentDescription = description }) {
         Canvas(Modifier.fillMaxWidth().height(140.dp)) {
-            val gap = 12.dp.toPx()
-            val barWidth = (size.width - gap * (points.size - 1)) / points.size
+            val column = size.width / points.size
+            val inset = gap.toPx() / 2
+            val barWidth = column - inset * 2
             val radius = CornerRadius(6.dp.toPx())
             points.forEachIndexed { i, p ->
-                val x = i * (barWidth + gap)
+                val x = i * column + inset
                 drawRoundRect(colors.chartTrack, Offset(x, 0f), Size(barWidth, size.height), radius)
                 val rate = if (p.total > 0) p.done.toFloat() / p.total else 0f
                 val h = size.height * rate * grow.value
                 if (h > 0f) drawRoundRect(if (p.key == today) colors.accent else colors.chartBar, Offset(x, size.height - h), Size(barWidth, h), radius)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             points.forEach {
-                Text(
-                    if (it.key == today) "Today" else Dates.formatWeekdayShort(it.key),
-                    fontSize = 11.sp, color = if (it.key == today) colors.accentText else colors.text3,
-                    fontWeight = if (it.key == today) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                val isToday = it.key == today
+                BasicText(
+                    if (isToday) "Today" else Dates.formatWeekdayShort(it.key),
+                    modifier = Modifier.weight(1f).padding(horizontal = 1.dp),
+                    style = TextStyle(
+                        color = if (isToday) colors.accentText else colors.text3,
+                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
                 )
             }
         }

@@ -11,6 +11,7 @@
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:previewLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/widget_tasks_preview"
+    android:previewImage="@drawable/widget_preview_tasks"
     android:configure="com.ayush8311.habit.widget.TaskWidgetConfigActivity"
     android:widgetFeatures="reconfigurable|configuration_optional" />

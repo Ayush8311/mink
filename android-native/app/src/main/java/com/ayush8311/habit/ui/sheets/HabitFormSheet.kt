@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -54,6 +55,7 @@ import com.ayush8311.habit.domain.HabitOptions
 import com.ayush8311.habit.domain.Schedule
 import com.ayush8311.habit.domain.Stats
 import com.ayush8311.habit.ui.components.ButtonVariant
+import com.ayush8311.habit.ui.components.CircleIconButton
 import com.ayush8311.habit.ui.components.HabitCheck
 import com.ayush8311.habit.ui.components.HabitIcon
 import com.ayush8311.habit.ui.components.MinkIcon
@@ -93,6 +95,9 @@ fun HabitFormSheet(
     val others = remember(habits, habit) { habits.filter { it.id != habit?.id }.map { it.name.trim().lowercase() }.toSet() }
 
     MinkSheet(onDismiss, fullHeight = true) { close ->
+        // Read inside the sheet: it is its own window, and the activity's keyboard
+        // controller can't hide a keyboard that belongs to the sheet.
+        val keyboard = LocalSoftwareKeyboardController.current
         fun submit() {
             val trimmed = name.trim()
             error = when {
@@ -109,9 +114,29 @@ fun HabitFormSheet(
             onSave(HabitFields(trimmed, icon, emoji, color, Schedule.normalize(days)))
             close()
         }
+        // Header outside the scroll: Close and Add/Save stay reachable above the keyboard.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircleIconButton(R.drawable.ic_x, "Close", close)
+            Text(
+                if (habit == null) "New habit" else "Edit habit", style = MinkType.sheetTitle, color = colors.text,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            PillButton(if (habit == null) "Add" else "Save", { submit() }, variant = ButtonVariant.TERTIARY)
+        }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            Text(if (habit == null) "New habit" else "Edit habit", style = MinkType.sheetTitle, color = colors.text)
-            if (habit == null) Text("Something small you want to do most days.", style = MinkType.bodySmall, color = colors.text2, modifier = Modifier.padding(top = 2.dp))
+            if (habit == null) {
+                Text(
+                    "Something small you want to do most days.", style = MinkType.bodySmall, color = colors.text2,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            // The name first, right under the header, so it stays above the keyboard.
+            // ✓ only closes the keyboard; Add/Save saves.
+            MinkTextField(
+                name, { name = it; error = null }, "Name", "e.g. Drink water",
+                maxLength = HabitOptions.MAX_NAME, error = error, autoFocus = habit == null, onImeAction = { keyboard?.hide() },
+            )
             Spacer(Modifier.height(16.dp))
 
             // Preview, as the row will look on the Habit page.
@@ -140,11 +165,6 @@ fun HabitFormSheet(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
-            MinkTextField(
-                name, { name = it; error = null }, "Name", "e.g. Drink water",
-                maxLength = HabitOptions.MAX_NAME, error = error, autoFocus = habit == null, onImeAction = { submit() },
-            )
 
             Spacer(Modifier.height(20.dp))
             FieldLabel("Icon")
@@ -258,7 +278,11 @@ private fun EmojiPicker(current: String?, onPick: (String?) -> Unit) {
     }
 }
 
-/** Swatches (saved as preset ids or '#rrggbb', like the web app) plus a custom hue. */
+/**
+ * Swatches (saved as preset ids or '#rrggbb', like the web app) plus a custom hue.
+ * Selection ring: a 2 dp text-colour ring with a 1 dp surface gap. Border modifiers
+ * draw over their content, so the dark ring is the outer modifier and paints last.
+ */
 @Composable
 private fun ColorPicker(value: String, onChange: (String) -> Unit) {
     val colors = Mink.colors
@@ -270,7 +294,7 @@ private fun ColorPicker(value: String, onChange: (String) -> Unit) {
             val selected = !custom && swatch == value
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(Color(HabitOptions.palette(swatch).base))
-                    .then(if (selected) Modifier.border(3.dp, colors.surface, CircleShape).border(2.dp, colors.text, CircleShape) else Modifier)
+                    .then(if (selected) Modifier.border(2.dp, colors.text, CircleShape).border(3.dp, colors.surface, CircleShape) else Modifier)
                     .clickable(role = Role.RadioButton) { custom = false; onChange(swatch) }
                     .semantics { contentDescription = label + if (selected) ", selected" else "" },
             )
@@ -278,7 +302,7 @@ private fun ColorPicker(value: String, onChange: (String) -> Unit) {
         Box(
             Modifier.size(40.dp).clip(CircleShape)
                 .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                .then(if (custom) Modifier.border(3.dp, colors.surface, CircleShape).border(2.dp, colors.text, CircleShape) else Modifier)
+                .then(if (custom) Modifier.border(2.dp, colors.text, CircleShape).border(3.dp, colors.surface, CircleShape) else Modifier)
                 .clickable(role = Role.RadioButton) { custom = true; onChange(hsvHex(hue)) }
                 .semantics { contentDescription = "Custom colour" },
         )

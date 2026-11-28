@@ -1,0 +1,157 @@
+{
+  "_about": "Shared rule cases for every MINK client. Values come from the web app's rules (src/lib) and the macOS/Android tests. The Windows (C#) and Linux (Rust) test suites load this file; keep it platform-neutral. Days are local YYYY-MM-DD keys; weekdays 0 = Sunday … 6 = Saturday.",
+
+  "weekday": [["2026-11-09", 1], ["2026-11-08", 0], ["1970-01-01", 4], ["2024-02-29", 4], ["1969-12-31", 3], ["2000-01-01", 6]],
+  "addDays": [["2026-12-31", 1, "2027-01-01"], ["2024-03-01", -1, "2024-02-29"], ["2026-11-09", 0, "2026-11-09"], ["2026-01-01", -366, "2024-12-31"]],
+  "weekStart": [["2026-11-08", "2026-11-02"], ["2026-11-09", "2026-11-09"], ["2026-11-15", "2026-11-09"], ["2027-01-02", "2026-12-28"]],
+  "shiftMonth": [["2026-01-15", -1, "2025-12-01"], ["2026-11-30", 2, "2027-01-01"], ["2026-05-31", -17, "2024-12-01"], ["2026-05-31", 0, "2026-05-01"]],
+  "monthLength": [["2024-02-10", 29], ["2026-02-01", 28], ["2026-11-30", 30], ["2026-12-01", 31]],
+  "range": [["2026-11-01", "2026-11-03", ["2026-11-01", "2026-11-02", "2026-11-03"]], ["2026-11-03", "2026-11-01", []]],
+  "recentDays": [["2026-11-09", 3, ["2026-11-07", "2026-11-08", "2026-11-09"]]],
+  "isDateKey": [["2026-02-28", true], ["2024-02-29", true], ["2026-02-30", false], ["2026-2-03", false], ["2026-13-01", false], ["", false], [null, false]],
+  "formatDueDate": {
+    "today": "2026-11-09",
+    "cases": [["2026-11-09", "Today"], ["2026-11-10", "Tomorrow"], ["2026-11-08", "Yesterday"], ["2026-11-12", "Thu, Nov 12"], ["2026-11-15", "Sun, Nov 15"], ["2026-11-16", "Nov 16"], ["2026-12-25", "Dec 25"], ["2027-01-04", "Jan 4, 2027"], ["2025-11-04", "Nov 4, 2025"]]
+  },
+  "formatWeekRange": [["2026-09-28", "Sep 28 – Oct 4"], ["2026-10-12", "Oct 12 – 18"]],
+  "formatFullDate": [["2026-11-09", "Monday, November 9"]],
+  "formatMonthYear": [["2026-11-09", "November 2026"]],
+
+  "serverTime": {
+    "roundTrip": [["2026-10-24T12:00:00.123456+00:00", "2026-10-24T12:00:00.123456Z"], ["2026-10-24T12:00:00Z", "2026-10-24T12:00:00.000000Z"], ["1969-12-31T23:59:59.5Z", "1969-12-31T23:59:59.500000Z"]],
+    "equal": [["2026-10-24 17:30:00+05:30", "2026-10-24T12:00:00Z"], ["2026-10-24T14:00:00+02", "2026-10-24T12:00:00Z"], ["2026-10-24T08:00:00-04:00", "2026-10-24T12:00:00Z"]],
+    "deltaMicros": [["2026-10-24T12:00:00.5Z", "2026-10-24T12:00:00Z", 500000]]
+  },
+
+  "isTime": [["00:00", true], ["23:59", true], ["24:00", false], ["9:30", false], ["12:60", false], ["ab:cd", false], [null, false]],
+  "formatTime": [["00:00", "12:00 AM"], ["12:30", "12:30 PM"], ["15:05", "3:05 PM"], ["09:00", "9:00 AM"], ["23:59", "11:59 PM"]],
+  "normaliseTask": [
+    {"in": {"name": "  Call  ", "notes": " x ", "dueDate": null, "dueTime": "10:00"}, "out": {"name": "Call", "notes": "x", "dueDate": null, "dueTime": null}},
+    {"in": {"name": "a", "notes": "", "dueDate": "2026-11-09", "dueTime": "24:00"}, "out": {"name": "a", "notes": "", "dueDate": "2026-11-09", "dueTime": null}},
+    {"in": {"name": "a", "notes": "", "dueDate": "2026-02-30", "dueTime": "10:00"}, "out": {"name": "a", "notes": "", "dueDate": null, "dueTime": null}},
+    {"in": {"name": "a", "notes": "", "dueDate": "2026-11-09", "dueTime": "07:45"}, "out": {"name": "a", "notes": "", "dueDate": "2026-11-09", "dueTime": "07:45"}}
+  ],
+  "normaliseTaskNameLimit": {"input": 150, "expected": 100},
+  "overdue": [
+    {"due": "2026-11-08", "time": null, "done": false, "today": "2026-11-09", "now": "08:00", "expected": true},
+    {"due": "2026-11-08", "time": null, "done": true, "today": "2026-11-09", "now": "08:00", "expected": false},
+    {"due": "2026-11-09", "time": null, "done": false, "today": "2026-11-09", "now": "23:00", "expected": false},
+    {"due": "2026-11-09", "time": "09:30", "done": false, "today": "2026-11-09", "now": "09:31", "expected": true},
+    {"due": "2026-11-09", "time": "09:30", "done": false, "today": "2026-11-09", "now": "09:30", "expected": false},
+    {"due": null, "time": null, "done": false, "today": "2026-11-09", "now": "09:30", "expected": false},
+    {"due": "2026-11-10", "time": "00:00", "done": false, "today": "2026-11-09", "now": "23:59", "expected": false}
+  ],
+  "formatDue": [{"due": "2026-11-09", "time": "15:05", "today": "2026-11-09", "expected": "Today · 3:05 PM"}, {"due": "2026-11-10", "time": null, "today": "2026-11-09", "expected": "Tomorrow"}, {"due": null, "time": null, "today": "2026-11-09", "expected": null}],
+  "taskViews": {
+    "today": "2026-11-09",
+    "tasks": [{"due": "2026-11-09", "list": "L"}, {"due": null, "list": null}, {"due": "2026-11-10", "list": null}, {"due": null, "list": "L"}, {"due": "2026-11-09", "list": null}],
+    "todays": 2, "general": 2, "inListL": 2, "inNoList": 3
+  },
+  "listNames": [
+    {"name": "Work", "existing": ["work"], "expected": "You already have a list with this name."},
+    {"name": "  ", "existing": [], "expected": "Give your list a name."},
+    {"name": "Home", "existing": ["work"], "expected": null},
+    {"name": "  WORK ", "existing": ["work"], "expected": "You already have a list with this name."},
+    {"name": "abcdefghijklmnopqrstuvwxyzabcdefghijklmno", "existing": [], "expected": "Keep it under 40 characters."}
+  ],
+  "taskNames": [{"name": "  ", "expected": "Give your task a name."}, {"name": "Buy milk", "expected": null}],
+  "reorderSubset": [
+    {"current": [["a", 0], ["b", 1], ["c", 2], ["d", 3]], "ordered": ["d", "b"], "expected": {"d": 1, "b": 3}},
+    {"current": [["x", 5], ["y", 5]], "ordered": ["y", "x"], "expected": {"x": 5.001}},
+    {"current": [["a", 0], ["b", 1], ["c", 2], ["d", 3]], "ordered": ["zz", "a", "a"], "expected": {}},
+    {"current": [["a", 0], ["b", 1], ["c", 2]], "ordered": ["c", "b", "a"], "expected": {"c": 0, "a": 2}}
+  ],
+  "retentionExpiry": [
+    {"completedAt": 1000, "retention": "2d", "since": 0, "now": 172800999, "expected": false},
+    {"completedAt": 1000, "retention": "2d", "since": 0, "now": 172801000, "expected": true},
+    {"completedAt": 1000, "retention": "1d", "since": 50000000, "now": 60000000, "expected": false},
+    {"completedAt": 1000, "retention": "never", "since": 0, "now": 9000000000000000, "expected": false},
+    {"completedAt": null, "retention": "1d", "since": 0, "now": 9000000000000000, "expected": false}
+  ],
+  "suggestedTime": [
+    {"day": "2026-11-09", "today": "2026-11-09", "hour": 14, "expected": "15:00"},
+    {"day": "2026-11-09", "today": "2026-11-09", "hour": 23, "expected": "09:00"},
+    {"day": "2026-11-10", "today": "2026-11-09", "hour": 14, "expected": "09:00"}
+  ],
+
+  "scheduleNormalize": [[[0, 1, 2, 3, 4, 5, 6], null], [[], null], [null, null], [[5, 1, 1, 9], [1, 5]], [[6, 0], [0, 6]]],
+  "scheduleDescribe": [[null, "Every day"], [[1, 2, 3, 4, 5], "Weekdays"], [[0, 6], "Weekends"], [[1, 3], "Mon, Wed"], [[0, 1], "Mon, Sun"]],
+  "currentStreak": [
+    {"record": ["2026-11-05", "2026-11-06", "2026-11-09"], "today": "2026-11-09", "schedule": [1, 2, 3, 4, 5], "expected": 3},
+    {"record": ["2026-11-05", "2026-11-06"], "today": "2026-11-09", "schedule": [1, 2, 3, 4, 5], "expected": 2},
+    {"record": ["2026-11-05"], "today": "2026-11-09", "schedule": [1, 2, 3, 4, 5], "expected": 0},
+    {"record": [], "today": "2026-11-09", "schedule": null, "expected": 0},
+    {"record": ["2026-11-07", "2026-11-08"], "today": "2026-11-09", "schedule": null, "expected": 2},
+    {"record": ["2026-11-06", "2026-11-08"], "today": "2026-11-09", "schedule": null, "expected": 1}
+  ],
+  "bestStreak": [
+    {"record": ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-05"], "schedule": null, "expected": 3},
+    {"record": ["2026-11-06", "2026-11-09", "2026-11-10"], "schedule": [1, 2, 3, 4, 5], "expected": 3},
+    {"record": [], "schedule": null, "expected": 0}
+  ],
+  "habitProgress": [
+    {"habit": {"schedule": [1, 3, 5], "createdOn": "2026-11-02"}, "completions": ["2026-11-02", "2026-11-04", "2026-11-03"], "from": "2026-11-01", "to": "2026-11-08", "done": 2, "total": 3},
+    {"habit": {"schedule": null, "createdOn": null}, "completions": ["2026-11-05"], "from": "2026-11-01", "to": "2026-11-08", "done": 1, "total": 4}
+  ],
+  "calendarDay": [
+    {"habit": {"schedule": [1, 3, 5], "createdOn": "2026-11-02"}, "completions": ["2026-11-02", "2026-11-04", "2026-11-03"], "day": "2026-11-03", "done": 1, "total": 1},
+    {"habit": {"schedule": [1, 3, 5], "createdOn": "2026-11-02"}, "completions": ["2026-11-02", "2026-11-04", "2026-11-03"], "day": "2026-11-07", "done": 0, "total": 0}
+  ],
+  "trackingStart": [{"createdOn": null, "completions": ["2026-10-05", "2026-10-03"], "expected": "2026-10-03"}, {"createdOn": "2026-10-01", "completions": ["2026-09-05"], "expected": "2026-10-01"}],
+  "toPercent": [[0.125, 13], [0.6666666666666666, 67], [0.5, 50], [0.004, 0], [0.994, 99], [null, null]],
+  "insightsToday": [
+    {"habits": [{"id": "h", "name": "Read", "schedule": null, "createdOn": "2026-10-01"}], "completions": {"h": ["2026-11-09"]}, "today": "2026-11-09", "expected": "Done for today. Nicely kept."},
+    {"habits": [], "completions": {}, "today": "2026-11-09", "expected": "Add a habit to start tracking your day."},
+    {"habits": [{"id": "h", "name": "Read", "schedule": null, "createdOn": "2026-10-01"}], "completions": {"h": ["2026-11-06", "2026-11-07", "2026-11-08"]}, "today": "2026-11-09", "expected": "Read is on a 3-day streak. Keep it going today."},
+    {"habits": [{"id": "h", "name": "Read", "schedule": [2], "createdOn": "2026-10-01"}], "completions": {}, "today": "2026-11-09", "expected": "Nothing scheduled today. Enjoy the rest day."},
+    {"habits": [{"id": "a", "name": "A", "schedule": null, "createdOn": "2026-11-09"}, {"id": "b", "name": "B", "schedule": null, "createdOn": "2026-11-09"}], "completions": {}, "today": "2026-11-09", "expected": "2 habits lined up for today."},
+    {"habits": [{"id": "a", "name": "A", "schedule": null, "createdOn": "2026-11-09"}, {"id": "b", "name": "B", "schedule": null, "createdOn": "2026-11-09"}, {"id": "c", "name": "C", "schedule": null, "createdOn": "2026-11-09"}], "completions": {"a": ["2026-11-09"]}, "today": "2026-11-09", "expected": "1 done, 2 to go."}
+  ],
+
+  "monthGrid": [["2026-11-15", "2026-10-26", "2026-12-06"], ["2027-02-10", "2027-02-01", "2027-03-14"]],
+  "calendarDayOrder": {
+    "tasks": [{"name": "b", "due": "2026-11-09", "time": null, "position": 1}, {"name": "late", "due": "2026-11-09", "time": "18:00", "position": 0}, {"name": "a", "due": "2026-11-09", "time": null, "position": 0}, {"name": "early", "due": "2026-11-09", "time": "08:30", "position": 0}, {"name": "x", "due": "2026-11-10", "time": null, "position": 0}],
+    "day": "2026-11-09",
+    "expected": ["early", "late", "b", "a"]
+  },
+  "calendarSummary": {
+    "today": "2026-11-09", "now": "12:00", "range": "month",
+    "tasks": [{"name": "done", "due": "2026-11-03", "time": null, "done": true}, {"name": "pending", "due": "2026-11-20", "time": null, "done": false}, {"name": "overdue", "due": "2026-11-05", "time": null, "done": false}, {"name": "late today", "due": "2026-11-09", "time": "08:00", "done": false}, {"name": "later today", "due": "2026-11-09", "time": "20:00", "done": false}, {"name": "next week", "due": "2026-11-15", "time": null, "done": false}, {"name": "far", "due": "2026-12-20", "time": null, "done": false}, {"name": "undated", "due": null, "time": null, "done": false}],
+    "completed": 1, "pending": 5, "overdue": 2, "rate": 0.16666666666666666, "upcoming": ["later today", "next week"]
+  },
+  "timeSnap": [[607, "10:00"], [2000, "23:45"], [-5, "00:00"], [0, "00:00"], [599, "09:45"]],
+  "minutes": [["09:45", 585], ["00:00", 0], ["23:59", 1439]],
+
+  "colors": {
+    "normalize": [["ocean", "ocean"], ["#ABC", "#aabbcc"], ["nope", "sage"], [null, "sage"], ["#3F7A52", "#3f7a52"], ["3f7a52", "#3f7a52"]],
+    "baseHex": [["plum", "#8A6DA6"], ["#3f7a52", "#3f7a52"], ["bogus", "#5B9A70"]],
+    "palette": [["sage", "#e8f1eb"], ["ocean", "#e6edf3"]]
+  },
+  "emoji": {
+    "valid": ["🏃", "👩‍💻", "🇮🇳", "❤️", "👍🏽", "☕"],
+    "invalid": ["a", "🏃a", "", "ab", "12"],
+    "first": [["go 🚴 now", "🚴"], ["no emoji", null]]
+  },
+  "settings": [
+    {"values": {"taskRetention": "\"7d\"", "sections": "\"tasks\"", "retentionSince": "1760000000000", "theme": "\"dark\""}, "taskRetention": "7d", "sections": "tasks", "retentionSince": 1760000000000},
+    {"values": {"taskRetention": "\"bogus\""}, "taskRetention": "2d", "sections": "both", "retentionSince": null},
+    {"values": {}, "taskRetention": "2d", "sections": "both", "retentionSince": null}
+  ],
+  "jsonCanonical": [["1760000000000", "1760000000000"], ["\"light\"", "\"light\""], ["true", "true"], ["{\"b\":1,\"a\":[1.5,null]}", "{\"a\":[1.5,null],\"b\":1}"], ["\"café ✓\"", "\"café ✓\""], ["2.0", "2"]],
+
+  "mergeResolve": {
+    "_about": "Whether a pulled row replaces the local one, for tables with tombstones (habits, task_lists, tasks). Columns: exists, localDeleted, localDirty, localUpdatedAt, remoteDeleted, remoteUpdatedAt, take.",
+    "cases": [
+      [false, false, false, 0, false, 5, true],
+      [true, true, true, 10, false, 99, false],
+      [true, true, false, 10, false, 99, false],
+      [true, false, false, 10, true, 1, true],
+      [true, false, true, 10, true, 1, true],
+      [true, false, true, 20, false, 10, false],
+      [true, false, true, 10, false, 10, true],
+      [true, false, true, 10, false, 20, true],
+      [true, false, false, 20, false, 10, true],
+      [true, false, false, 10, false, 20, true]
+    ]
+  }
+}

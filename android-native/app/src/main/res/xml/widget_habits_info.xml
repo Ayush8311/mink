@@ -11,4 +11,5 @@
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:previewLayout="@layout/glance_default_loading_layout" />
+    android:previewLayout="@layout/widget_habits_preview"
+    android:previewImage="@drawable/widget_preview_habits" />

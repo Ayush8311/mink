@@ -78,11 +78,10 @@ data class SettingsActions(
     val setOpeningPage: (String) -> Unit,
     val setCombinedTasksFirst: (Boolean) -> Unit,
     val setAddBarTasksFirst: (Boolean) -> Unit,
-    val setSplitLandscape: (Boolean) -> Unit,
-    val setSplitTasksLeft: (Boolean) -> Unit,
     val openAccount: () -> Unit,
     val signOut: () -> Unit,
     val syncNow: () -> Unit,
+    val notificationSettings: () -> Unit,
     val addWidget: (habits: Boolean) -> Unit,
     val exportBackup: () -> Unit,
     val importBackup: () -> Unit,
@@ -110,13 +109,19 @@ fun SettingsScreen(
     LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         item { ScreenHeader("Settings") }
 
+        item {
+            Group("Notifications", footer = "Enable notifications on this device to receive your synced reminders.") {
+                SettingsRow(R.drawable.ic_clock, "Notification settings", onClick = actions.notificationSettings)
+            }
+        }
+
         // ── Account and sync ──
         item {
             Group("Account and sync", footer = when {
                 !supabaseConfigured -> "Cloud sync isn’t set up in this build."
-                auth is AuthState.SignedIn -> "Your habits, tasks and settings sync with the web app and your other devices."
-                auth is AuthState.Expired -> "Your session ended. Sign in again to keep syncing; your data stays on this phone meanwhile."
-                else -> "Everything is saved on this phone. Sign in to sync with the web app on your computer and other devices."
+                auth is AuthState.SignedOut -> "Sign in to sync with other devices"
+                // Signed in or expired: the rows above already say what's happening.
+                else -> null
             }) {
                 when (auth) {
                     is AuthState.SignedIn -> {
@@ -155,6 +160,33 @@ fun SettingsScreen(
             }
         }
 
+        // ── Appearance and layout ──
+        item {
+            CardSection("Appearance") {
+                SegmentedControl(listOf(Theme.LIGHT to "Light", Theme.DARK to "Dark", Theme.SYSTEM to "System"), settings.theme, actions.setTheme)
+            }
+        }
+        if (settings.sections == Sections.BOTH) {
+            item {
+                CardSection("Layout") {
+                    SegmentedControl(listOf(PageLayout.SEPARATE to "Separate pages", PageLayout.COMBINED to "Combined page"), settings.pageLayout, actions.setPageLayout)
+                    Hint(if (settings.pageLayout == PageLayout.SEPARATE) "Tasks and habits on their own pages." else "Tasks and habits together on one page.")
+                    if (settings.pageLayout == PageLayout.COMBINED) {
+                        SubSetting("Combined page order") {
+                            SegmentedControl(listOf(true to "Tasks first", false to "Habits first"), settings.combinedTasksFirst, actions.setCombinedTasksFirst)
+                        }
+                    } else {
+                        SubSetting("Page order") {
+                            SegmentedControl(listOf(true to "Tasks first", false to "Habit first"), settings.pageTasksFirst, actions.setPageTasksFirst)
+                        }
+                        SubSetting("Opening page") {
+                            SegmentedControl(listOf("tasks" to "Tasks", "today" to "Habit"), settings.openingPage, actions.setOpeningPage)
+                        }
+                    }
+                }
+            }
+        }
+
         // ── Tasks ──
         if (settings.sections.showsTasks) {
             item {
@@ -177,13 +209,6 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Hint(
-                        if (settings.taskRetention == TaskRetention.NEVER) {
-                            "Completed tasks stay until you delete them."
-                        } else {
-                            "Counted from when each task was completed. Reopened and unfinished tasks are never deleted."
-                        },
-                    )
                     Spacer(Modifier.height(8.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = completedCount > 0, onClick = actions.clearCompleted).padding(horizontal = 4.dp, vertical = 10.dp),
@@ -195,56 +220,9 @@ fun SettingsScreen(
                             Text(if (completedCount > 0) "Only completed tasks are deleted" else "No completed tasks", style = MinkType.rowMeta, color = colors.text2)
                         }
                     }
-                }
-            }
-        }
-
-        // ── Appearance and layout ──
-        item {
-            CardSection("Appearance") {
-                SegmentedControl(listOf(Theme.LIGHT to "Light", Theme.DARK to "Dark", Theme.SYSTEM to "System"), settings.theme, actions.setTheme)
-                Hint(if (settings.theme == Theme.SYSTEM) "Follows your phone’s light or dark setting." else "Always ${settings.theme.id}.")
-            }
-        }
-        item {
-            CardSection("Layout") {
-                if (settings.sections == Sections.BOTH) {
-                    SegmentedControl(listOf(PageLayout.SEPARATE to "Separate pages", PageLayout.COMBINED to "Combined page"), settings.pageLayout, actions.setPageLayout)
-                    Hint(if (settings.pageLayout == PageLayout.SEPARATE) "Tasks and habits on their own pages." else "Tasks and habits together on one page.")
-                    if (settings.pageLayout == PageLayout.COMBINED) {
-                        SubSetting("Combined page order") {
-                            SegmentedControl(listOf(true to "Tasks first", false to "Habits first"), settings.combinedTasksFirst, actions.setCombinedTasksFirst)
-                        }
-                    } else {
-                        SubSetting("Page order") {
-                            SegmentedControl(listOf(true to "Tasks first", false to "Habit first"), settings.pageTasksFirst, actions.setPageTasksFirst)
-                        }
-                        SubSetting("Opening page") {
-                            SegmentedControl(listOf("tasks" to "Tasks", "today" to "Habit"), settings.openingPage, actions.setOpeningPage)
-                        }
-                    }
-                    SubSetting("Add New - Order") {
-                        SegmentedControl(listOf(false to "habits-tasks", true to "tasks-habits"), settings.addBarTasksFirst, actions.setAddBarTasksFirst)
-                    }
-                }
-                SubSetting("Landscape", divider = settings.sections == Sections.BOTH) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Split view", style = MinkType.bodySmall, color = colors.text)
-                            Text(
-                                if (settings.sections == Sections.BOTH) "Tasks and Habits side by side when the phone is sideways."
-                                else "Needs both sections enabled.",
-                                style = MinkType.caption, color = colors.text2,
-                            )
-                        }
-                        Switch(
-                            checked = settings.splitLandscape,
-                            onCheckedChange = actions.setSplitLandscape,
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent, uncheckedTrackColor = colors.fill, uncheckedBorderColor = colors.borderStrong, uncheckedThumbColor = colors.text3),
-                        )
-                    }
-                    AnimatedVisibility(settings.splitLandscape, enter = expandVertically(tween(220)) + fadeIn(), exit = shrinkVertically(tween(200)) + fadeOut()) {
-                        SplitDiagram(settings.splitTasksLeft, onSwap = { actions.setSplitTasksLeft(!settings.splitTasksLeft) })
+                    // The Add bar's slide direction (it only adds tasks).
+                    SubSetting("Add bar slide") {
+                        SegmentedControl(listOf(false to "Left to right", true to "Right to left"), settings.addBarTasksFirst, actions.setAddBarTasksFirst)
                     }
                 }
             }
@@ -252,12 +230,7 @@ fun SettingsScreen(
 
         // ── Widgets ──
         item {
-            Group(
-                "Widgets",
-                footer = "Long-press an empty spot on your home screen, choose Widgets and find mink. " +
-                    "Tap a task’s circle to complete it; tap the task to edit it or hide it from that widget only. " +
-                    "Long-press a task widget and choose its settings to switch between Today and a list or to show hidden tasks again.",
-            ) {
+            Group("Widgets") {
                 if (canPinWidgets) {
                     SettingsRow(R.drawable.ic_list_todo, "Add a tasks widget", onClick = { actions.addWidget(false) }, chevron = true)
                     Divider()
@@ -310,50 +283,6 @@ private fun syncDetail(sync: SyncStatus, online: Boolean): String = when {
     sync.phase == SyncStatus.Phase.OFFLINE -> "Offline · changes sync later"
     sync.lastSyncedAt != null -> "Synced ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(sync.lastSyncedAt))}"
     else -> "Signed in"
-}
-
-/** [ Tasks | Habits ] — the landscape split arrangement, with a swap control. */
-@Composable
-private fun SplitDiagram(tasksLeft: Boolean, onSwap: () -> Unit) {
-    val colors = Mink.colors
-    val left = if (tasksLeft) "Tasks" else "Habits"
-    val right = if (tasksLeft) "Habits" else "Tasks"
-    Column(Modifier.padding(top = 12.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(76.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp))
-                .padding(6.dp)
-                .animateContentSize(tween(220, easing = FastOutSlowInEasing))
-                .semantics { contentDescription = "Landscape: $left on the left, $right on the right" },
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            DiagramPane(left, if (left == "Tasks") R.drawable.ic_list_todo else R.drawable.ic_circle_check_big, Modifier.weight(1f))
-            DiagramPane(right, if (right == "Tasks") R.drawable.ic_list_todo else R.drawable.ic_circle_check_big, Modifier.weight(1f))
-        }
-        Row(
-            Modifier.padding(top = 8.dp).clip(CircleShape).clickable(onClick = onSwap, onClickLabel = "Swap sides").padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MinkIcon(R.drawable.ic_arrow_left_right, colors.accentText, 18.dp)
-            Text("  Swap sides", style = MinkType.button, color = colors.accentText)
-        }
-    }
-}
-
-@Composable
-private fun DiagramPane(label: String, @DrawableRes icon: Int, modifier: Modifier) {
-    val colors = Mink.colors
-    Row(
-        modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(colors.accentSoft),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        MinkIcon(icon, colors.accentText, 18.dp)
-        Text(" $label", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.accentText)
-    }
 }
 
 enum class Tone { NORMAL, DANGER, WARNING }

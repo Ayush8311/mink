@@ -1,4 +1,4 @@
-# Builds Habit and publishes it to GitHub Pages.
+# Builds MINK and publishes it to GitHub Pages.
 #
 # One-time setup (repository Settings):
 #   1. Pages → Build and deployment → Source: "GitHub Actions".
@@ -49,6 +49,7 @@ jobs:
       - name: Build
         run: npm run build
         env:
+          PWA_ID: /habits/
           BASE_PATH: ${{ steps.pages.outputs.base_path }}/
 
       - uses: actions/upload-pages-artifact@v3

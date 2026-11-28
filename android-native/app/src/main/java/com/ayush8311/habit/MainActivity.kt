@@ -1,8 +1,11 @@
 package com.ayush8311.habit
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -34,6 +37,10 @@ import com.ayush8311.habit.widget.TaskWidgetReceiver
 class MainActivity : ComponentActivity() {
     private val vm: MinkViewModel by viewModels()
 
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        (application as MinkApp).container.onForeground()
+    }
+
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) vm.exportBackup(uri)
     }
@@ -61,6 +68,17 @@ class MainActivity : ComponentActivity() {
                 }
             },
             canPinWidgets = canPin,
+            notificationSettings = {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                } else {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                }
+            },
         )
 
         setContent {

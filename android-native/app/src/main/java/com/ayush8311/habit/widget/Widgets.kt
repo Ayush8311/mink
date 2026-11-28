@@ -35,7 +35,6 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -50,6 +49,7 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.ayush8311.habit.MainActivity
@@ -71,6 +71,9 @@ import com.ayush8311.habit.ui.theme.MinkColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
@@ -86,7 +89,9 @@ import java.time.ZoneId
  * Interactions, within what launchers support for widgets (RemoteViews only
  * deliver taps; swipes and long presses on widget rows reach the launcher, not the
  * app, so they can't be implemented reliably):
- *   task circle tap      → completes the task (the "swipe right" action)
+ *   task circle tap      → completes the task (the "swipe right" action); the row
+ *                          shows it ticked and struck through for a moment, then
+ *                          leaves (see FinishingTasks)
  *   task tap             → a small sheet: Edit in mink (the "long press" action),
  *                          Hide from this widget (the "swipe left" action), Done
  *   +                    → quick add, into the widget's list (or due today)
@@ -118,6 +123,8 @@ private fun cp(color: Color) = ColorProvider(color)
 data class TaskWidgetData(
     val title: String,
     val tasks: List<TaskItem>,
+    /** Ids among [tasks] just ticked off here: drawn done until they leave. */
+    val finishing: Set<String>,
     val listId: String?,
     val dueToday: Boolean,
     val todayKey: String,
@@ -140,12 +147,24 @@ class TaskWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private fun build(context: Context, widgetId: Int, config: WidgetConfigEntity?, lists: List<com.ayush8311.habit.domain.TaskList>, all: List<TaskItem>, hidden: Set<String>, theme: Theme): TaskWidgetData {
+        private data class Inputs(
+            val config: WidgetConfigEntity?,
+            val lists: List<com.ayush8311.habit.domain.TaskList>,
+            val tasks: List<TaskItem>,
+            val hidden: Set<String>,
+            val theme: Theme,
+        )
+
+        private fun build(
+            context: Context, widgetId: Int, config: WidgetConfigEntity?, lists: List<com.ayush8311.habit.domain.TaskList>, all: List<TaskItem>,
+            hidden: Set<String>, theme: Theme, finishing: Map<String, WidgetRules.Finishing>,
+        ): TaskWidgetData {
             val today = Dates.todayKey()
-            val selection = WidgetRules.selectTasks(widgetId, config, lists, all, hidden, today)
+            val selection = WidgetRules.selectTasks(widgetId, config, lists, all, hidden, today, finishing)
             return TaskWidgetData(
                 title = selection.title,
                 tasks = selection.tasks,
+                finishing = selection.finishing,
                 listId = selection.listId,
                 dueToday = selection.dueToday,
                 todayKey = today,
@@ -158,7 +177,7 @@ class TaskWidget : GlanceAppWidget() {
             c.ready()
             return build(
                 context, widgetId, c.db.widgets().config(widgetId), c.repository.currentLists(), c.repository.currentTasks(),
-                c.db.widgets().exclusions(widgetId).toSet(), c.repository.currentSettings().theme,
+                c.db.widgets().exclusions(widgetId).toSet(), c.repository.currentSettings().theme, FinishingTasks.entries.value,
             )
         }
 
@@ -170,7 +189,8 @@ class TaskWidget : GlanceAppWidget() {
                 c.repository.tasks,
                 c.db.widgets().observeExclusions(widgetId),
                 c.repository.settings,
-            ) { config, lists, tasks, hidden, settings -> build(context, widgetId, config, lists, tasks, hidden.toSet(), settings.theme) }
+            ) { config, lists, tasks, hidden, settings -> Inputs(config, lists, tasks, hidden.toSet(), settings.theme) }
+                .combine(FinishingTasks.entries) { i, finishing -> build(context, widgetId, i.config, i.lists, i.tasks, i.hidden, i.theme, finishing) }
                 .distinctUntilChanged()
         }
     }
@@ -211,14 +231,14 @@ private fun TaskWidgetContent(data: TaskWidgetData, widgetId: Int) {
             }
         } else {
             LazyColumn(GlanceModifier.fillMaxSize()) {
-                items(data.tasks, itemId = { it.id.hashCode().toLong() }) { task -> TaskWidgetRow(task, data, widgetId) }
+                items(data.tasks, itemId = { it.id.hashCode().toLong() }) { task -> TaskWidgetRow(task, task.id in data.finishing, data, widgetId) }
             }
         }
     }
 }
 
 @Composable
-private fun TaskWidgetRow(task: TaskItem, data: TaskWidgetData, widgetId: Int) {
+private fun TaskWidgetRow(task: TaskItem, finishing: Boolean, data: TaskWidgetData, widgetId: Int) {
     val context = LocalContext.current
     val c = data.colors
     val tint = when (task.priority) {
@@ -232,22 +252,39 @@ private fun TaskWidgetRow(task: TaskItem, data: TaskWidgetData, widgetId: Int) {
         .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         .setData(android.net.Uri.parse("mink://widget/task/${task.id}"))
     val due = TaskRules.formatDue(task, data.todayKey)?.takeIf { !data.dueToday || task.dueTime != null }
+    // Just ticked off: the paler tint, a filled tick and a struck-through name, like a
+    // completed row in the app, and no second completion from a repeated tap.
     Column(GlanceModifier.fillMaxWidth().padding(end = 8.dp, bottom = 4.dp)) {
         Row(
-            GlanceModifier.fillMaxWidth().background(cp(tint)).cornerRadius(12.dp).padding(vertical = 2.dp),
+            GlanceModifier.fillMaxWidth().background(cp(if (finishing) androidx.compose.ui.graphics.lerp(c.surface, tint, 0.45f) else tint))
+                .cornerRadius(12.dp).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                GlanceModifier.size(44.dp).clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to task.id))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(ImageProvider(R.drawable.widget_task_check), "Mark ${task.name} done", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(c.text3)))
+            if (finishing) {
+                Box(GlanceModifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    Image(ImageProvider(R.drawable.widget_task_done), "${task.name}, done", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(c.accent)))
+                    Image(ImageProvider(R.drawable.widget_tick), null, GlanceModifier.size(15.dp), colorFilter = ColorFilter.tint(cp(c.onAccent)))
+                }
+            } else {
+                Box(
+                    GlanceModifier.size(44.dp).clickable(actionRunCallback<CompleteTaskAction>(actionParametersOf(TaskIdKey to task.id))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(ImageProvider(R.drawable.widget_task_check), "Mark ${task.name} done", GlanceModifier.size(22.dp), colorFilter = ColorFilter.tint(cp(c.text3)))
+                }
             }
             Column(GlanceModifier.defaultWeight().padding(end = 8.dp, top = 6.dp, bottom = 6.dp).clickable(actionStartActivity(actions))) {
-                Text(task.name, style = TextStyle(color = cp(c.text), fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                Text(
+                    task.name,
+                    style = TextStyle(
+                        color = cp(if (finishing) c.text3 else c.text), fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        textDecoration = if (finishing) TextDecoration.LineThrough else null,
+                    ),
+                    maxLines = 2,
+                )
                 if (due != null) {
-                    val overdue = TaskRules.isOverdue(task, data.todayKey)
-                    Text(due, style = TextStyle(color = cp(if (overdue) c.danger else c.text2), fontSize = 12.sp), maxLines = 1)
+                    val overdue = !finishing && TaskRules.isOverdue(task, data.todayKey)
+                    Text(due, style = TextStyle(color = cp(if (overdue) c.danger else if (finishing) c.text3 else c.text2), fontSize = 12.sp), maxLines = 1)
                 }
             }
         }
@@ -257,14 +294,67 @@ private fun TaskWidgetRow(task: TaskItem, data: TaskWidgetData, widgetId: Int) {
 val TaskIdKey = ActionParameters.Key<String>("taskId")
 val HabitIdKey = ActionParameters.Key<String>("habitId")
 
+/**
+ * Tasks ticked off on a widget a moment ago, drawn done before they leave the list.
+ * This is only how the rows look: the completion itself is saved at once. It is
+ * kept in memory on purpose. If the process dies (force-stop, reboot) the entries
+ * go with it and the tasks, already saved as done, simply aren't shown, so a
+ * finished task can never stay on a widget or flash back to pending.
+ */
+object FinishingTasks {
+    /** How long a ticked-off task stays visible, drawn done. */
+    const val SHOW_MS = 1_400L
+
+    private val state = MutableStateFlow<Map<String, WidgetRules.Finishing>>(emptyMap())
+    val entries: StateFlow<Map<String, WidgetRules.Finishing>> = state
+
+    /** Starts one; null if the task is already finishing (a repeated tap). */
+    fun begin(id: String, now: Long): WidgetRules.Finishing? {
+        val entry = WidgetRules.Finishing(now)
+        var started = false
+        state.update { current ->
+            started = id !in current
+            if (started) current + (id to entry) else current
+        }
+        return entry.takeIf { started }
+    }
+
+    fun saved(id: String, entry: WidgetRules.Finishing) = state.update { current ->
+        if (current[id] == entry) current + (id to entry.copy(saved = true)) else current
+    }
+
+    /** Ends this entry only: a newer one for the same id (tapped again after an undo) stays. */
+    fun end(id: String, entry: WidgetRules.Finishing) = state.update { current ->
+        if (current[id]?.startedAt == entry.startedAt) current - id else current
+    }
+}
+
 /** Completes a task straight from the widget, through the same repository as the app. */
 class CompleteTaskAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[TaskIdKey] ?: return
+        val entry = FinishingTasks.begin(id, System.currentTimeMillis()) ?: return
         val c = container(context)
-        c.ready()
-        c.repository.setTaskCompleted(id, true)
+        val saved = runCatching {
+            c.ready()
+            c.repository.setTaskCompleted(id, true)
+        }.isSuccess
+        if (!saved) {
+            // Not stored: show it as it is again.
+            FinishingTasks.end(id, entry)
+            TaskWidget().update(context, glanceId)
+            return
+        }
+        FinishingTasks.saved(id, entry)
         TaskWidget().update(context, glanceId)
+        // In the app's scope, not this callback's: it outlives the broadcast.
+        c.scope.launch {
+            delay(FinishingTasks.SHOW_MS)
+            FinishingTasks.end(id, entry)
+            // Live widget sessions follow the entries already; this also redraws a
+            // widget whose session ended meanwhile, so the row never stays.
+            WidgetRefresher.updateTaskWidgets(context)
+        }
     }
 }
 
@@ -431,29 +521,51 @@ class WidgetRefresher(private val context: Context, private val scope: Coroutine
 
     fun onDataChanged(kind: MinkRepository.Kind) {
         when (kind) {
-            MinkRepository.Kind.TASKS -> pendingTasks = debounce(pendingTasks) { TaskWidget().updateAll(context) }
-            MinkRepository.Kind.HABITS -> pendingHabits = debounce(pendingHabits) { HabitWidget().updateAll(context) }
+            MinkRepository.Kind.TASKS -> pendingTasks = debounce(pendingTasks) { updateTaskWidgets(context) }
+            MinkRepository.Kind.HABITS -> pendingHabits = debounce(pendingHabits) { updateHabitWidgets(context) }
             MinkRepository.Kind.SETTINGS -> refreshAll()
         }
     }
 
     fun refreshAll() {
-        pendingTasks = debounce(pendingTasks) { TaskWidget().updateAll(context) }
-        pendingHabits = debounce(pendingHabits) { HabitWidget().updateAll(context) }
+        pendingTasks = debounce(pendingTasks) { updateTaskWidgets(context) }
+        pendingHabits = debounce(pendingHabits) { updateHabitWidgets(context) }
     }
 
     private fun debounce(previous: Job?, block: suspend () -> Unit): Job {
         previous?.cancel()
         return scope.launch {
             delay(250)
-            if (hasWidgets()) block()
+            block()
         }
     }
 
-    private fun hasWidgets(): Boolean {
-        val manager = AppWidgetManager.getInstance(context)
-        return manager.getAppWidgetIds(ComponentName(context, TaskWidgetReceiver::class.java)).isNotEmpty() ||
-            manager.getAppWidgetIds(ComponentName(context, HabitWidgetReceiver::class.java)).isNotEmpty()
+    companion object {
+        /**
+         * The launcher's ids of one widget type, asked from Android by the receiver
+         * that the widget was placed with. A widget's type is fixed by that receiver
+         * for as long as it exists, so this never depends on Glance's class-name
+         * mapping, on the page open in the app, or on what an earlier version stored.
+         */
+        fun widgetIds(context: Context, receiver: Class<out GlanceAppWidgetReceiver>): IntArray =
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, receiver)) ?: IntArray(0)
+
+        /** Redraws every Tasks widget, and only those, with tasks content. */
+        suspend fun updateTaskWidgets(context: Context) =
+            updateEach(context, widgetIds(context, TaskWidgetReceiver::class.java)) { TaskWidget().update(context, it) }
+
+        /** Redraws every Habits widget, and only those, with habits content. */
+        suspend fun updateHabitWidgets(context: Context) =
+            updateEach(context, widgetIds(context, HabitWidgetReceiver::class.java)) { HabitWidget().update(context, it) }
+
+        private suspend fun updateEach(context: Context, ids: IntArray, update: suspend (GlanceId) -> Unit) {
+            if (ids.isEmpty()) return
+            val glance = GlanceAppWidgetManager(context)
+            ids.forEach { id -> runCatching { update(glance.getGlanceIdBy(id)) } }
+        }
+
+        fun hasWidgets(context: Context): Boolean =
+            widgetIds(context, TaskWidgetReceiver::class.java).isNotEmpty() || widgetIds(context, HabitWidgetReceiver::class.java).isNotEmpty()
     }
 }
 
@@ -466,8 +578,8 @@ class DayChangeReceiver : BroadcastReceiver() {
             try {
                 c.ready()
                 c.repository.applyRetention()
-                TaskWidget().updateAll(context)
-                HabitWidget().updateAll(context)
+                WidgetRefresher.updateTaskWidgets(context)
+                WidgetRefresher.updateHabitWidgets(context)
             } finally {
                 schedule(context)
                 pending.finish()

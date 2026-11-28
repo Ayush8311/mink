@@ -22,15 +22,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -462,7 +467,15 @@ fun WheelGroup(modifier: Modifier = Modifier, itemHeight: Dp = 38.dp, content: @
 
 // ── Sheets and dialogs ──────────────────────────────────────────────────────
 
-/** A bottom sheet in MINK's style. `content` receives `close`, which animates it out first. */
+/**
+ * A bottom sheet in MINK's style. `content` receives `close`, which animates it out first.
+ *
+ * Insets are handled here, once: the sheet never goes above the status bar (or a
+ * camera cutout), and its content is padded for the navigation bar and the
+ * keyboard. Material's own content insets are switched off, as they padded the
+ * top a second time (a status bar's height of empty space above the handle) while
+ * the sheet itself still slid under the status bar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MinkSheet(
@@ -484,7 +497,10 @@ fun MinkSheet(
         scrimColor = colors.backdrop,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = colors.fillStrong, width = 36.dp, height = 4.dp) },
-        modifier = if (fullHeight) Modifier.padding(top = 24.dp) else Modifier,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .padding(top = if (fullHeight) 8.dp else 0.dp),
     ) {
         Column(Modifier.fillMaxWidth().widthIn(max = 640.dp).align(Alignment.CenterHorizontally).navigationBarsPadding().imePadding()) {
             content(close)

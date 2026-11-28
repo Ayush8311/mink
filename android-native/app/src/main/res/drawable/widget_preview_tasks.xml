@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tasks widget picker image for Android 11 and older (12+ draws widget_tasks_preview). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp" android:height="128dp" android:viewportWidth="250" android:viewportHeight="160">
+    <path android:fillColor="@color/widget_surface"
+        android:pathData="M20,0 h210 a20,20 0 0 1 20,20 v120 a20,20 0 0 1 -20,20 h-210 a20,20 0 0 1 -20,-20 v-120 a20,20 0 0 1 20,-20 Z" />
+    <!-- "Today" and + -->
+    <path android:fillColor="@color/widget_text" android:pathData="M14,22 h44 a4,4 0 0 1 0,8 h-44 a4,4 0 0 1 0,-8 Z" />
+    <path android:strokeColor="@color/widget_accent" android:strokeWidth="2.4" android:strokeLineCap="round"
+        android:pathData="M226,19 v14 M219,26 h14" />
+    <!-- Three task rows: tint, ring, name -->
+    <path android:fillColor="@color/widget_priority_medium_soft"
+        android:pathData="M26,48 h204 a12,12 0 0 1 12,12 v12 a12,12 0 0 1 -12,12 h-204 a12,12 0 0 1 -12,-12 v-12 a12,12 0 0 1 12,-12 Z" />
+    <path android:fillColor="@color/widget_priority_low_soft"
+        android:pathData="M26,118 h204 a12,12 0 0 1 12,12 v12 a12,12 0 0 1 -12,12 h-204 a12,12 0 0 1 -12,-12 v-12 a12,12 0 0 1 12,-12 Z" />
+    <path android:strokeColor="@color/widget_text3" android:strokeWidth="1.75" android:fillColor="#00000000"
+        android:pathData="M36,55 a11,11 0 1,0 0.001,0 Z M36,90 a11,11 0 1,0 0.001,0 Z M36,125 a11,11 0 1,0 0.001,0 Z" />
+    <path android:fillColor="@color/widget_text"
+        android:pathData="M60,62 h96 a4,4 0 0 1 0,8 h-96 a4,4 0 0 1 0,-8 Z M60,92 h84 a4,4 0 0 1 0,8 h-84 a4,4 0 0 1 0,-8 Z M60,132 h90 a4,4 0 0 1 0,8 h-90 a4,4 0 0 1 0,-8 Z" />
+    <path android:fillColor="@color/widget_text2" android:pathData="M60,105 h56 a3,3 0 0 1 0,6 h-56 a3,3 0 0 1 0,-6 Z" />
+</vector>

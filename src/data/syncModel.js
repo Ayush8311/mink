@@ -91,7 +91,7 @@ export function assignPositions(ids, positions) {
 
 const habitFields = (h) => [h.name, h.icon, h.emoji, h.color, h.createdAt, h.schedule];
 const taskFields = (t) => [t.name, t.notes, t.dueDate, t.dueTime, t.priority, t.completedAt, t.createdAt, t.listId ?? null];
-const listFields = (l) => [l.name, l.createdAt];
+const listFields = (l) => [l.name, l.createdAt, l.color ?? null];
 
 function diffRecords(meta, table, before, after, fields, now) {
   const old = new Map(before.map((item) => [item.id, item]));
@@ -191,6 +191,7 @@ export function pendingRows(meta, state, userId) {
     if (!list) return null;
     return {
       user_id: userId, id, name: list.name, created_at: list.createdAt ?? 0, position: position('task_lists', id),
+      ...(!list.color ? {} : { color: list.color }),
       deleted: !lists.has(id), updated_at: meta.stamps.task_lists[id] ?? 1,
     };
   }).filter(Boolean);
@@ -352,7 +353,7 @@ function fromRow(table, row) {
       createdAt: row.created_on ?? null, schedule: row.schedule ?? null,
     };
   }
-  if (table === 'task_lists') return { id: row.id, name: row.name, createdAt: row.created_at ?? 0 };
+  if (table === 'task_lists') return { id: row.id, name: row.name, createdAt: row.created_at ?? 0, ...(row.color ? { color: row.color } : {}) };
   const task = {
     id: row.id, name: row.name, notes: row.notes ?? '', dueDate: row.due_date ?? null, dueTime: row.due_time ?? null,
     priority: row.priority ?? null, completedAt: row.completed_at ?? null, createdAt: row.created_at ?? 0,

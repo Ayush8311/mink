@@ -29,9 +29,9 @@ export default defineConfig({
         // build works at '/' and under a GitHub Pages sub-folder. `id` resolves against
         // the origin instead, so it names the base path explicitly; otherwise every app
         // on <user>.github.io would share one identity.
-        id: base,
-        name: 'mink',
-        short_name: 'mink',
+        id: process.env.PWA_ID || base,
+        name: 'MINK',
+        short_name: 'MINK',
         description: 'A calm, personal habit tracker: check in daily, keep streaks and see your progress.',
         lang: 'en',
         start_url: './',

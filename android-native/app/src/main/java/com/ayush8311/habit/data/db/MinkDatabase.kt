@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -16,7 +18,7 @@ import androidx.room.RoomDatabase
         WidgetExclusionEntity::class,
         MetaEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class MinkDatabase : RoomDatabase() {
@@ -31,11 +33,17 @@ abstract class MinkDatabase : RoomDatabase() {
     companion object {
         const val NAME = "mink.db"
 
+        private val migration1To2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE task_lists ADD COLUMN color TEXT")
+            }
+        }
+
         fun build(context: Context): MinkDatabase =
             Room.databaseBuilder(context.applicationContext, MinkDatabase::class.java, NAME)
                 // Write-ahead logging: reads (UI, widgets) never wait for a write.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                // Future schema changes must ship explicit migrations; data is never dropped.
+                .addMigrations(migration1To2)
                 .build()
     }
 }

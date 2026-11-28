@@ -13,6 +13,8 @@ import com.ayush8311.habit.data.sync.RealtimeClient
 import com.ayush8311.habit.data.sync.SupabaseApi
 import com.ayush8311.habit.data.sync.SyncEngine
 import com.ayush8311.habit.data.sync.SyncScheduler
+import com.ayush8311.habit.notifications.ReminderDelivery
+import com.ayush8311.habit.widget.DayChangeReceiver
 import com.ayush8311.habit.widget.WidgetRefresher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,7 @@ class AppContainer(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db: MinkDatabase = MinkDatabase.build(app)
     val repository = MinkRepository(db)
+    val reminders = ReminderDelivery(app, db)
     val api = SupabaseApi(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY)
     val auth = AuthManager(app, api)
     val syncEngine = SyncEngine(db, repository, api, auth)
@@ -57,9 +60,13 @@ class AppContainer(private val app: Application) {
     fun start() {
         repository.onLocalChange = { kind ->
             widgets.onDataChanged(kind)
+            scope.launch { reminders.reconcile() }
             if (auth.userId != null) scheduler.onLocalChange()
         }
-        syncEngine.onRemoteChanges = { widgets.refreshAll() }
+        syncEngine.onRemoteChanges = {
+            widgets.refreshAll()
+            scope.launch { reminders.reconcile() }
+        }
         scope.launch {
             val outcome = try {
                 importer.runAtLaunch()
@@ -68,10 +75,13 @@ class AppContainer(private val app: Application) {
             }
             readySignal.complete(outcome)
             repository.applyRetention()
+            reminders.reconcile()
             syncEngine.restoreStatus()
             scheduler.start()
             scheduler.requestSync(delayMs = 0)
             widgets.refreshAll()
+            // A force-stop cancels alarms: re-arm the midnight widget refresh on every start.
+            if (WidgetRefresher.hasWidgets(app)) DayChangeReceiver.schedule(app)
         }
         // Signing in (or out) changes whose data is shown: sync at once, refresh widgets.
         scope.launch {
@@ -97,7 +107,10 @@ class AppContainer(private val app: Application) {
         foreground = true
         realtime.start()
         scheduler.requestSync(delayMs = 0)
-        scope.launch { if (repository.applyRetention() > 0) widgets.refreshAll() }
+        scope.launch {
+            if (repository.applyRetention() > 0) widgets.refreshAll()
+            reminders.reconcile()
+        }
     }
 
     fun onBackground() {
@@ -116,6 +129,7 @@ class AppContainer(private val app: Application) {
         syncEngine.sync()
         auth.signOut()
         repository.wipeLocalData()
+        reminders.reconcile()
         syncEngine.markSignedOut()
         widgets.refreshAll()
     }

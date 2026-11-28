@@ -1,0 +1,108 @@
+name: Draft notarized macOS release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing macos-v version tag
+        required: true
+        type: string
+      build_number:
+        description: Increasing numeric macOS build number
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26
+    environment: macos-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Verify tag and test
+        working-directory: macos
+        env:
+          TAG: ${{ inputs.tag }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$TAG" == "macos-v$version" || "$TAG" == "macos-v$version-"* ]]
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          ./scripts/test.sh
+      - name: Build, sign and notarize
+        working-directory: macos
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_P8: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          MINK_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          MINK_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          for name in SIGN_IDENTITY CERTIFICATE CERTIFICATE_PASSWORD NOTARY_P8 NOTARY_KEY_ID NOTARY_ISSUER; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing macOS release configuration $name"; exit 1; }
+          done
+          [[ "$SIGN_IDENTITY" == 'Developer ID Application:'* ]] || exit 1
+          umask 077
+          credentials=$(mktemp -d)
+          keychain="$credentials/release.keychain"
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$credentials"' EXIT
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$credentials/cert.p12"
+          security import "$credentials/cert.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          printf '%s\n' "$NOTARY_P8" > "$credentials/notary.p8"
+          xcrun notarytool store-credentials MINK --key "$credentials/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$keychain"
+          output="$PWD/build"
+          ./scripts/build-app.sh
+          ./scripts/make-dmg.sh
+          dmg=$(find "$output" -maxdepth 1 -name 'MINK-macOS-*.dmg' -print)
+          xcrun notarytool submit "$dmg" --keychain "$keychain" --keychain-profile MINK --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature -v "$dmg"
+          (cd "$output" && shasum -a 256 MINK-macOS-*.dmg > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-distribution
+          path: |
+            macos/build/MINK-macOS-*.dmg
+            macos/build/SHA256SUMS
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-distribution
+      - name: Create draft or add signed assets to existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          mv SHA256SUMS SHA256SUMS-macOS-notarized.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+            gh release upload "$TAG" MINK-macOS-*.dmg SHA256SUMS-macOS-notarized.txt
+          else
+            gh release create "$TAG" --verify-tag --draft --title "MINK $TAG" \
+              --notes-file ".github/release-notes/$TAG.md" MINK-macOS-*.dmg SHA256SUMS-macOS-notarized.txt
+          fi

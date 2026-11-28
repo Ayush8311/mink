@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createSync } from '../data/sync.js';
 import { expiredTasks } from '../lib/preferences.js';
+import { observeReminders } from '../lib/reminders.js';
 import { appReducer } from '../data/appReducer.js';
 import { habitRepository } from '../data/repository.js';
 import { createDefaultState, loadInitialState } from '../data/defaultHabits.js';
@@ -70,6 +71,8 @@ export function useHabitStore(repository = habitRepository) {
     if (state !== remote.current && state !== previous.current) sync.recordLocal(previous.current, state);
     previous.current = state;
   }, [state, sync]);
+
+  useEffect(() => observeReminders(() => stateRef.current), [state]);
 
   // Completed-task retention: at launch, every ten minutes, and after remote changes.
   useEffect(() => {
@@ -198,7 +201,7 @@ export function useHabitStore(repository = habitRepository) {
       setPageOrder(order) {
         dispatch({ type: 'setPageOrder', order });
       },
-      /** Any synced preference (sections, taskRetention, splitLandscape, …). */
+      /** Any synced preference (sections, taskRetention, addBarOrder, …). */
       setPreference(key, value) {
         dispatch({ type: 'setPreference', key, value });
       },

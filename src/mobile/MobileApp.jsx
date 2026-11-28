@@ -7,8 +7,7 @@ import { usePrefersReducedMotion } from '../hooks/useMediaQuery.js';
 import { useOnlineStatus } from '../hooks/useOnlineStatus.js';
 import { getMonthDays, getMonthOf } from '../lib/dates.js';
 import { containerTransform } from '../lib/containerTransform.js';
-import { getAddBarOrder, getPageLayout, getSections, getSplitLandscape, getSplitOrder, launchTab, tabOrder } from '../lib/preferences.js';
-import { useMediaQuery } from '../hooks/useMediaQuery.js';
+import { getAddBarOrder, getPageLayout, getSections, launchTab, tabOrder } from '../lib/preferences.js';
 import { cx } from '../lib/classNames.js';
 import { eligibleKeys } from '../lib/stats.js';
 import { AddActionBar } from './AddActionBar.jsx';
@@ -39,7 +38,6 @@ export function MobileApp({ store, todayKey }) {
   // With one section hidden there is a single page for it, never the combined one.
   const layout = sections === 'both' ? getPageLayout(preferences) : 'separate';
   const combined = layout === 'combined';
-  const landscape = useMediaQuery('(orientation: landscape)');
   const addBarOrder = getAddBarOrder(preferences);
   // Tab ids in the order chosen in Settings (Separate: Tasks/Habit either way round).
   const tabKey = tabOrder(preferences).join();
@@ -252,11 +250,9 @@ export function MobileApp({ store, todayKey }) {
 
   // The Add new bar lives where things get added: Today, and Tasks in the Separate layout.
   const showAddBar = tab === 'today' || tab === 'tasks';
-  // Optional landscape split: Tasks and Habits side by side (off by default).
-  const split = landscape && getSplitLandscape(preferences) && sections === 'both' && !combined && showAddBar;
   const listOpen = openList !== null && openList !== INBOX && (store.state.taskLists ?? []).some((list) => list.id === openList);
   // Only one kind can be added: a section is hidden, or a task list is open.
-  const single = sections === 'habits' ? 'habit' : sections === 'tasks' ? 'task' : (tab === 'tasks' || split) && listOpen ? 'task' : null;
+  const single = sections === 'habits' ? 'habit' : sections === 'tasks' ? 'task' : tab === 'tasks' && listOpen ? 'task' : null;
 
   const screens = {
     today: (
@@ -325,23 +321,13 @@ export function MobileApp({ store, todayKey }) {
         </div>
       )}
 
-      {split ? (
-        <main className="m-split has-add-bar" id="m-screen">
-          {(getSplitOrder(preferences) === 'habits-tasks' ? ['today', 'tasks'] : ['tasks', 'today']).map((id) => (
-            <div key={id} className={cx('m-screen m-split-pane', id === 'tasks' && openList && 'is-list-view')}>
-              {screens[id]}
-            </div>
-          ))}
-        </main>
-      ) : (
-        <main
-          key={tab}
-          className={cx('m-screen', showAddBar && 'has-add-bar', tab === 'tasks' && openList && 'is-list-view')}
-          id="m-screen"
-        >
-          {screens[tab]}
-        </main>
-      )}
+      <main
+        key={tab}
+        className={cx('m-screen', showAddBar && 'has-add-bar', tab === 'tasks' && openList && 'is-list-view')}
+        id="m-screen"
+      >
+        {screens[tab]}
+      </main>
 
       {showAddBar && (
         <AddActionBar order={addBarOrder} single={single} onTap={openAddNew} onTask={newTask} onHabit={newHabit} />

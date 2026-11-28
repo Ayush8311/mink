@@ -47,6 +47,7 @@ data class TaskListEntity(
     val deleted: Boolean,
     val updatedAt: Long,
     val dirty: Boolean,
+    val color: String? = null,
 )
 
 @Entity(tableName = "tasks", primaryKeys = ["id"], indices = [Index("deleted", "position"), Index("listId"), Index("dueDate")])

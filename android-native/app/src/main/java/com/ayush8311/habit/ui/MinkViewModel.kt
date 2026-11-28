@@ -47,7 +47,6 @@ object Tabs {
 
 /** What sheet or dialog is open. Kept here so rotation can never lose it. */
 sealed interface Overlay {
-    data object AddNew : Overlay
     data class HabitForm(val habitId: String?) : Overlay
     data class TaskForm(val taskId: String?, val listId: String? = null, val dueToday: Boolean = false, val newId: String = com.ayush8311.habit.data.MinkRepository.newId()) : Overlay
     data class Postpone(val taskId: String) : Overlay
@@ -279,8 +278,6 @@ class MinkViewModel(app: Application, private val saved: SavedStateHandle) : And
     fun setOpeningPage(page: String) = setting(AppSettings.OPENING_PAGE, AppSettings.json(page))
     fun setCombinedTasksFirst(first: Boolean) = setting(AppSettings.COMBINED_ORDER, AppSettings.json(if (first) "tasks-first" else "habits-first"))
     fun setAddBarTasksFirst(first: Boolean) = setting(AppSettings.ADD_BAR_ORDER, AppSettings.json(if (first) "tasks-first" else "habits-first"))
-    fun setSplitLandscape(on: Boolean) = setting(AppSettings.SPLIT_LANDSCAPE, on.toString())
-    fun setSplitTasksLeft(left: Boolean) = setting(AppSettings.SPLIT_ORDER, AppSettings.json(if (left) "tasks-habits" else "habits-tasks"))
 
     private fun setting(key: String, json: String) = launch { repository.setSetting(key, json) }
 

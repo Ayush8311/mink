@@ -2,4 +2,18 @@
 <resources>
     <color name="mink_background">#161816</color>
     <color name="widget_surface">#1F2220</color>
+    <!-- Widget picker previews, dark. -->
+    <color name="widget_text">#ECEBE6</color>
+    <color name="widget_text2">#A3A6A0</color>
+    <color name="widget_text3">#7D817A</color>
+    <color name="widget_fill">#2A2D2A</color>
+    <color name="widget_accent_soft">#22382A</color>
+    <color name="widget_priority_medium_soft">#322B15</color>
+    <color name="widget_priority_low_soft">#1C2735</color>
+    <color name="widget_sample_sage_soft">#2D3F33</color>
+    <color name="widget_sample_sage_ink">#A0C2A9</color>
+    <color name="widget_sample_ocean_soft">#2B3841</color>
+    <color name="widget_sample_ocean_ink">#99B3C8</color>
+    <color name="widget_sample_clay_soft">#45362D</color>
+    <color name="widget_sample_clay_ink">#D5AE9A</color>
 </resources>

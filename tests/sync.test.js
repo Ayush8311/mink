@@ -126,10 +126,19 @@ test('settings sync per key', () => {
 // ── Preferences ──
 
 test('new preferences are validated and kept', () => {
-  assert.deepEqual(sanitizePreferences({ sections: 'tasks', taskRetention: '7d', splitLandscape: true, splitOrder: 'habits-tasks', bogus: 1 }), {
-    sections: 'tasks', taskRetention: '7d', splitLandscape: true, splitOrder: 'habits-tasks',
+  assert.deepEqual(sanitizePreferences({ sections: 'tasks', taskRetention: '7d', addBarOrder: 'tasks-first', bogus: 1 }), {
+    sections: 'tasks', taskRetention: '7d', addBarOrder: 'tasks-first',
   });
   assert.equal(isPreferenceValue('sections', 'nope'), false);
+});
+
+test('the removed split view preferences are dropped safely on upgrade', () => {
+  // A 2.0 pre-release saved these; loading them must give a normal layout, nothing else lost.
+  assert.deepEqual(sanitizePreferences({ theme: 'dark', pageLayout: 'separate', splitLandscape: true, splitOrder: 'habits-tasks' }), {
+    theme: 'dark', pageLayout: 'separate',
+  });
+  assert.equal(isPreferenceValue('splitLandscape', true), false);
+  assert.equal(isPreferenceValue('splitOrder', 'tasks-habits'), false);
 });
 
 test('sections hide pages from the tab bar, never data', () => {

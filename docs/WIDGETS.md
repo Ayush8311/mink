@@ -31,16 +31,30 @@ again** to undo "Hide from this widget". Both widgets resize freely (min. 180×1
   tasks, per-widget hidden tasks, settings; habits, check-ins, settings), so a change
   made in the app, by a sync or from another widget appears within a moment.
 - Every repository change also asks the `WidgetRefresher` to redraw (debounced
-  250 ms, and only if widgets exist), which restarts a session the system ended.
+  250 ms), which restarts a session the system ended. It redraws each type through
+  its own receiver's ids (`AppWidgetManager.getAppWidgetIds` for `TaskWidgetReceiver`
+  or `HabitWidgetReceiver`), so a widget's type is fixed by the receiver it was placed
+  with and never by the page open in the app.
 - After a sync that changed data, on sign-in/sign-out, and once a day just after
   midnight (`DayChangeReceiver`, an inexact alarm; also on time-zone or clock changes
-  and after boot), because "today" changes.
+  and after boot), because "today" changes. The midnight alarm is re-armed on every
+  app start, so a force-stop (which cancels alarms) can't leave widgets on yesterday.
 - Colours follow Settings → Appearance (System follows the phone's dark mode).
 
 What each widget shows is computed by `WidgetRules` (unit-tested in
 `WidgetRulesTest`, including live updates through Room).
 
 ## Notes
+
+- **Picker previews.** The widget picker shows a static sample of each widget
+  (`res/layout/widget_tasks_preview.xml`, `widget_habits_preview.xml`, in the app's light
+  and dark colours), drawn by the launcher without starting the app. Android 11 and
+  older use the vector images `widget_preview_tasks` / `widget_preview_habits` instead.
+- **Completing from the widget.** Tapping a task's circle saves the completion at once;
+  the row then shows ticked and struck through for about 1.4 s before it leaves
+  (`FinishingTasks` in `Widgets.kt`). That state lives in memory only, so after a
+  force-stop or reboot a completed task is simply gone, never stuck or back to pending.
+  A second tap on the same row does nothing.
 
 - Hiding a task from a widget hides it from that widget instance only; the task is
   untouched. Removing a widget deletes its configuration and hidden list.
@@ -58,3 +72,4 @@ What each widget shows is computed by `WidgetRules` (unit-tested in
 | Widget not in the picker | The app was never opened since install (some launchers), or it's the `debug` / `staging` build (each has its own widgets, labelled with that build's name). |
 | Widget shows old data after an app update | The launcher keeps the last drawing until the first redraw; any change in the app, or the midnight refresh, redraws it. Opening the app triggers a sync and a refresh. |
 | A task is due today but not in the widget | It's hidden from that widget (its settings → Show hidden tasks again), or the widget is set to a list. |
+| A Tasks widget turned into a Habits widget after opening the app (2.0 pre-release) | R8 had merged `TaskWidget` and `HabitWidget` into one class, and Glance tells widget types apart by class name. Fixed by keep rules in `proguard-rules.pro` and per-receiver refreshes; `scripts/check-widget-classes.sh <mapping.txt>` (run by CI on release builds) fails if the classes are ever merged or renamed again. |

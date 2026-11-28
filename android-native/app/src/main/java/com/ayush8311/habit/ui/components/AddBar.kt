@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -19,10 +20,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,8 +53,10 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -65,11 +71,13 @@ import kotlin.math.sign
 enum class AddKind { HABIT, TASK }
 
 /**
- * The Add slider (AddActionBar.jsx). Tap: the Add new sheet. Swipe towards a side:
- * that side's kind. When only one kind can be added — inside a task list, or with
- * one section hidden — the bar widens, the knob moves to one end and the other end
- * becomes a wide area for that kind (about half the bar); tapping then adds that
- * kind directly. The change animates both ways and depends only on state, so a
+ * The Add slider (AddActionBar.jsx). In the Android app it adds tasks only
+ * (`single` = TASK): tap, or slide the knob towards the task side. Settings → Tasks →
+ * "Add bar slide" picks the side (`tasksFirst`). The two-kind mode (tap: a chooser,
+ * slide towards a side: that kind) remains for callers that pass `single = null`.
+ * With one kind the bar widens and splits: the green "Add new" knob takes 55% of it
+ * at one end and the slide area for that kind the other 45%; tapping anywhere adds
+ * that kind directly. The change animates both ways and depends only on state, so a
  * rotation or page change can never leave it stale.
  */
 @Composable
@@ -95,15 +103,20 @@ fun AddActionBar(
     var dx by remember { mutableFloatStateOf(0f) }
     var lockedUntil by remember { mutableLongStateOf(0L) }
     var knobWidth by remember { mutableIntStateOf(0) }
-    val label = when (single) {
-        AddKind.TASK -> "New task"
-        AddKind.HABIT -> "New habit"
+    val label = "Add new"
+    val spokenLabel = when (single) {
+        AddKind.TASK -> "Add new task"
+        AddKind.HABIT -> "Add new habit"
         null -> "Add new"
     }
 
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = gutter), contentAlignment = Alignment.Center) {
         val barWidth = minOf(this.maxWidth, maxWidth)
         val barPx = with(density) { barWidth.toPx() }
+        // One kind: the knob and the kind's area split the inside of the bar 55 / 45.
+        val inner = barWidth - 12.dp
+        val knobSingle = inner * 0.55f
+        val areaWidth = inner * 0.45f - 4.dp
         val inset = with(density) { 6.dp.toPx() }
         val knobPx = knobWidth.toFloat()
         val centerRest = (barPx - knobPx) / 2
@@ -152,6 +165,9 @@ fun AddActionBar(
                 .clip(CircleShape)
                 .background(colors.surface)
                 .border(1.dp, colors.borderStrong, CircleShape)
+                // The knob can rest near a screen edge: a slide that starts there is the
+                // bar's, not Android's Back gesture.
+                .systemGestureExclusion()
                 .draggable(drag, Orientation.Horizontal, onDragStopped = { finish() })
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     if (System.currentTimeMillis() < lockedUntil) return@clickable
@@ -161,7 +177,7 @@ fun AddActionBar(
                     if (kind != null) onAdd(kind) else onTap()
                 }
                 .semantics {
-                    contentDescription = if (single != null) label else "Add new. Opens a choice of habit or task. Swipe right for a new ${rightKind.name.lowercase()}, or left for a new ${leftKind.name.lowercase()}."
+                    contentDescription = if (single != null) spokenLabel else "Add new. Opens a choice of habit or task. Swipe right for a new ${rightKind.name.lowercase()}, or left for a new ${leftKind.name.lowercase()}."
                     customActions = if (single != null) emptyList() else listOf(
                         CustomAccessibilityAction("New habit") { onAdd(AddKind.HABIT); true },
                         CustomAccessibilityAction("New task") { onAdd(AddKind.TASK); true },
@@ -175,13 +191,13 @@ fun AddActionBar(
                         .align(if (singleSide > 0) Alignment.CenterEnd else Alignment.CenterStart)
                         .padding(6.dp)
                         .fillMaxHeight()
-                        .fillMaxWidth(0.5f * mode)
+                        .width(areaWidth * mode)
                         .alpha(mode)
                         .clip(CircleShape)
                         .background(colors.accentSoft),
                 )
             }
-            Hints(leftKind, rightKind, single, singleSide, mode, colors.text2, colors.accentText)
+            Hints(leftKind, rightKind, single, singleSide, mode, areaWidth, colors.text2, colors.accentText)
             // The knob, with a white copy of the hints clipped to it, so wherever it
             // covers a label the label shows in white on green.
             Box(
@@ -189,6 +205,7 @@ fun AddActionBar(
                     .align(Alignment.CenterStart)
                     .offset { androidx.compose.ui.unit.IntOffset((rest + offset).roundToInt(), 0) }
                     .height(50.dp)
+                    .then(if (single != null) Modifier.width(lerp(0.dp, knobSingle, mode).coerceAtLeast(120.dp)) else Modifier)
                     .onSizeChanged { knobWidth = it.width }
                     .shadow(4.dp, CircleShape, ambientColor = colors.accent, spotColor = colors.accent)
                     .clip(CircleShape)
@@ -204,14 +221,23 @@ fun AddActionBar(
                         }
                     },
                 ) {
-                    Hints(leftKind, rightKind, single, singleSide, mode, colors.onAccent, colors.onAccent)
+                    Hints(leftKind, rightKind, single, singleSide, mode, areaWidth, colors.onAccent, colors.onAccent)
                 }
                 Row(
-                    Modifier.padding(start = 16.dp, end = 22.dp).graphicsLayer { alpha = (1f - abs(swipe) * 1.6f).coerceIn(0f, 1f) },
+                    Modifier.padding(horizontal = 16.dp).graphicsLayer { alpha = (1f - abs(swipe) * 1.6f).coerceIn(0f, 1f) },
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MinkIcon(R.drawable.ic_plus, colors.onAccent, 19.dp)
-                    Text(" $label", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onAccent, maxLines = 1)
+                    // Steps down rather than clipping at large font sizes.
+                    BasicText(
+                        " $label",
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = TextStyle(fontWeight = FontWeight.SemiBold, color = colors.onAccent),
+                        maxLines = 1,
+                        softWrap = false,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+                    )
                 }
             }
         }
@@ -219,22 +245,30 @@ fun AddActionBar(
 }
 
 @Composable
-private fun Hints(left: AddKind, right: AddKind, single: AddKind?, singleSide: Float, mode: Float, color: Color, singleColor: Color) {
+private fun Hints(left: AddKind, right: AddKind, single: AddKind?, singleSide: Float, mode: Float, areaWidth: Dp, color: Color, singleColor: Color) {
     Box(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 6.dp)) {
         // Normal: "‹ Habit" on the left, "Task ›" on the right (order from Settings).
         val leftAlpha = if (single == null || singleSide < 0) 1f else 1f - mode
         val rightAlpha = if (single == null || singleSide > 0) 1f else 1f - mode
-        Row(Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp).alpha(leftAlpha), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .align(Alignment.CenterStart)
+                .then(if (single != null && singleSide < 0) Modifier.width(areaWidth) else Modifier)
+                .padding(horizontal = 16.dp)
+                .alpha(leftAlpha),
+            horizontalArrangement = if (single != null && singleSide < 0) Arrangement.Center else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             MinkIcon(R.drawable.ic_chevron_left, if (single != null && singleSide < 0) singleColor else color, 17.dp)
             Text(if (left == AddKind.HABIT) "Habit" else "Task", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (single != null && singleSide < 0) singleColor else color)
         }
         Row(
             Modifier
                 .align(if (single != null && singleSide > 0) Alignment.CenterEnd else Alignment.CenterEnd)
-                .then(if (single != null && singleSide > 0) Modifier.fillMaxWidth(0.5f).padding(end = 0.dp) else Modifier)
+                .then(if (single != null && singleSide > 0) Modifier.width(areaWidth) else Modifier)
                 .padding(horizontal = 16.dp)
                 .alpha(rightAlpha),
-            horizontalArrangement = if (single != null && singleSide > 0) androidx.compose.foundation.layout.Arrangement.Center else androidx.compose.foundation.layout.Arrangement.End,
+            horizontalArrangement = if (single != null && singleSide > 0) Arrangement.Center else Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(if (right == AddKind.HABIT) "Habit" else "Task", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (single != null && singleSide > 0) singleColor else color)

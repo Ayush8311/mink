@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeftRight, ChevronRight, Cloud, Download, Eraser, HardDrive, ListTodo, CircleCheckBig, LogOut, RefreshCw, RotateCcw, Trash2, Upload, UserRound } from 'lucide-react';
+import { Bell, ChevronRight, Cloud, Download, Eraser, HardDrive, LogOut, RefreshCw, RotateCcw, Trash2, Upload, UserRound } from 'lucide-react';
 import { AccountDialog } from '../../components/AccountDialog.jsx';
 import { syncConfigured } from '../../data/sync.js';
 import { InstallCard } from '../../components/install/InstallCard.jsx';
@@ -8,6 +8,7 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl.jsx';
 import { countCheckIns } from '../../lib/backup.js';
 import { cx } from '../../lib/classNames.js';
 import { isNativeApp } from '../../lib/platform.js';
+import { reminderPermissionChange } from '../../lib/reminders.js';
 import {
   getAddBarOrder,
   getCombinedOrder,
@@ -15,8 +16,6 @@ import {
   getPageLayout,
   getPageOrder,
   getSections,
-  getSplitLandscape,
-  getSplitOrder,
   getTaskRetention,
   getTheme,
 } from '../../lib/preferences.js';
@@ -191,7 +190,6 @@ function AppearanceGroup({ store }) {
         </div>
         </>
         ) : null}
-        <SplitGroup store={store} />
       </div>
     </section>
   );
@@ -336,42 +334,24 @@ function TasksGroup({ store, confirm }) {
   );
 }
 
-/** [ Tasks | Habits ]: the landscape split arrangement and the swap control. */
-function SplitGroup({ store }) {
-  const { preferences } = store.state;
-  const on = getSplitLandscape(preferences);
-  const order = getSplitOrder(preferences);
-  const both = getSections(preferences) === 'both';
-  const [left, right] = order === 'habits-tasks' ? ['Habits', 'Tasks'] : ['Tasks', 'Habits'];
-  const icon = (name) => (name === 'Tasks' ? <ListTodo size={16} strokeWidth={2} aria-hidden="true" /> : <CircleCheckBig size={16} strokeWidth={2} aria-hidden="true" />);
+function BrowserNotifications() {
+  const supported = 'Notification' in globalThis;
+  const [permission, setPermission] = useState(() => supported ? Notification.permission : 'unsupported');
+  if (!supported) return null;
+  const request = async () => {
+    try {
+      setPermission(await Notification.requestPermission());
+      window.dispatchEvent(new Event(reminderPermissionChange));
+    } catch {
+      setPermission('unsupported');
+    }
+  };
   return (
-    <div className="settings-subsetting">
-      <label className="settings-switch">
-        <span>
-          <span className="settings-subsetting-label">Landscape split view</span>
-          <span className="settings-appearance-hint">
-            {both ? 'Tasks and Habits side by side on a phone or tablet held sideways.' : 'Needs both sections enabled.'}
-          </span>
-        </span>
-        <input type="checkbox" role="switch" checked={on} onChange={(event) => store.setPreference('splitLandscape', event.target.checked)} />
-      </label>
-      {on && (
-        <>
-          <div className="split-diagram" aria-label={`Landscape: ${left} on the left, ${right} on the right`} role="img">
-            <span>{icon(left)}{left}</span>
-            <span>{icon(right)}{right}</span>
-          </div>
-          <button
-            type="button"
-            className="split-swap"
-            onClick={() => store.setPreference('splitOrder', order === 'habits-tasks' ? 'tasks-habits' : 'habits-tasks')}
-          >
-            <ArrowLeftRight size={16} strokeWidth={2} aria-hidden="true" />
-            Swap sides
-          </button>
-        </>
-      )}
-    </div>
+    <Group title="Notifications" footer="Synced reminders can appear while MINK is open in this browser.">
+      <Row icon={Bell} label={permission === 'default' ? 'Allow browser notifications' : 'Browser notifications'}
+        detail={permission === 'granted' ? 'Allowed' : permission === 'denied' ? 'Blocked in site settings' : permission === 'unsupported' ? 'Unavailable' : undefined}
+        onClick={permission === 'default' ? request : undefined} />
+    </Group>
   );
 }
 
@@ -385,6 +365,8 @@ export function SettingsScreen({ store, confirm, backup }) {
       <ScreenHeader title="Settings" />
 
       <AccountGroup store={store} confirm={confirm} />
+
+      <BrowserNotifications />
 
       <SectionsGroup store={store} />
 

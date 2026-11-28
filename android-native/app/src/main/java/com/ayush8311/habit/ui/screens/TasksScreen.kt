@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -41,6 +42,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -57,7 +64,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -94,6 +100,9 @@ import com.ayush8311.habit.ui.components.reorderable
 import com.ayush8311.habit.ui.theme.Mink
 import com.ayush8311.habit.ui.theme.MinkColors
 import com.ayush8311.habit.ui.theme.MinkType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Immutable
 data class TaskActions(
@@ -109,6 +118,59 @@ data class TaskActions(
     val addTask: (listId: String?) -> Unit,
     val clearCompleted: (Set<String>) -> Unit,
 )
+
+/**
+ * Tasks just ticked off in a list, kept in their place for a moment so the tick and
+ * the strike-through can be seen, then let go so the row animates out and the rest
+ * move up. Only how the list looks: the completion is saved at once, so progress
+ * and every other view are right straight away. Ticking a lingering task again
+ * (undo) keeps it where it is.
+ */
+@Stable
+class LingeringTasks internal constructor(private val scope: CoroutineScope) {
+    private val tokens = mutableStateMapOf<String, Long>()
+    private var next = 0L
+
+    operator fun contains(id: String): Boolean = id in tokens
+
+    fun start(id: String) {
+        val token = ++next
+        tokens[id] = token
+        scope.launch {
+            delay(LINGER_MS)
+            // Only the latest tick of this task lets it go.
+            if (tokens[id] == token) tokens.remove(id)
+        }
+    }
+
+    fun cancel(id: String) {
+        tokens.remove(id)
+    }
+
+    /** [actions] with completions going through here first. */
+    fun wrap(actions: TaskActions): TaskActions = actions.copy(
+        toggle = { id, done ->
+            if (done) start(id) else cancel(id)
+            actions.toggle(id, done)
+        },
+    )
+
+    /** Pending tasks of a view, plus the ones just ticked off there (in their places). */
+    fun pending(tasks: List<TaskItem>): List<TaskItem> = tasks.filter { !it.isDone || it.id in this }
+
+    fun completed(tasks: List<TaskItem>): List<TaskItem> = tasks.filter { it.isDone && it.id !in this }
+
+    companion object {
+        /** Tick (200ms) and strike-through (320ms), then a short look before it goes. */
+        const val LINGER_MS = 900L
+    }
+}
+
+@Composable
+fun rememberLingeringTasks(): LingeringTasks {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { LingeringTasks(scope) }
+}
 
 /**
  * The Tasks page: the Inbox (Today, then General Tasks), the user's lists, and the
@@ -159,11 +221,13 @@ private fun TasksHome(
 ) {
     val colors = Mink.colors
     var editing by rememberSaveable { mutableStateOf(false) }
+    val lingering = rememberLingeringTasks()
+    val rowActions = remember(actions, lingering) { lingering.wrap(actions) }
     val todays = remember(tasks, today) { TaskRules.todays(tasks, today) }
     val general = remember(tasks, today) { TaskRules.general(tasks, today) }
-    val todayPending = todays.filter { !it.isDone }
-    val generalPending = general.filter { !it.isDone }
-    val completed = remember(todays, general) { (todays + general).filter { it.isDone }.sortedBy { it.position } }
+    val todayPending = lingering.pending(todays)
+    val generalPending = lingering.pending(general)
+    val completed = lingering.completed(todays + general).sortedBy { it.position }
     val canEdit = tasks.isNotEmpty() || lists.isNotEmpty()
     val isEditing = editing && canEdit
     val listNames = remember(lists) { lists.associate { it.id to it.name } }
@@ -196,7 +260,7 @@ private fun TasksHome(
         }
         pendingSection(
             prefix = "today:", title = "Today", tasks = todayOrder.orderedFrom(todayPending), today = today, editing = isEditing,
-            reorder = reorder, listNames = listNames, actions = actions,
+            reorder = reorder, listNames = listNames, actions = rowActions,
             empty = {
                 NoteCard(
                     R.drawable.ic_sun_medium,
@@ -206,7 +270,7 @@ private fun TasksHome(
         )
         pendingSection(
             prefix = "general:", title = "General Tasks", tasks = generalOrder.orderedFrom(generalPending), today = today, editing = isEditing,
-            reorder = reorder, listNames = null, actions = actions,
+            reorder = reorder, listNames = null, actions = rowActions,
             empty = {
                 NoteCard(R.drawable.ic_inbox, if (general.isEmpty()) "No general tasks. Tasks you add without a list go here." else "All caught up.")
             },
@@ -254,7 +318,7 @@ private fun TasksHome(
             item(key = "lists-grid") { ListGrid(lists, tasks, actions) }
         }
 
-        completedSection("done:", completed, showCompleted, { showCompleted = !showCompleted }, today, listNames, actions)
+        completedSection("done:", completed, showCompleted, { showCompleted = !showCompleted }, today, listNames, rowActions)
     }
 }
 
@@ -310,9 +374,11 @@ private fun ListView(list: TaskList, tasks: List<TaskItem>, today: String, conte
     val state = rememberLazyListState()
     var editing by rememberSaveable(list.id) { mutableStateOf(false) }
     var showCompleted by rememberSaveable(list.id) { mutableStateOf(false) }
+    val lingering = rememberLingeringTasks()
+    val rowActions = remember(actions, lingering) { lingering.wrap(actions) }
     val inList = remember(tasks, list.id) { tasks.filter { it.listId == list.id } }
-    val pending = inList.filter { !it.isDone }
-    val completed = inList.filter { it.isDone }
+    val pending = lingering.pending(inList)
+    val completed = lingering.completed(inList)
     val isEditing = editing && pending.isNotEmpty()
     val order = rememberReorderList(pending.map { it.id }, "pending:", actions.reorder)
     val reorder = rememberReorderState(state, order)
@@ -351,12 +417,12 @@ private fun ListView(list: TaskList, tasks: List<TaskItem>, today: String, conte
         } else {
             pendingSection(
                 prefix = "pending:", title = "To do", tasks = order.orderedFrom(pending), today = today, editing = isEditing,
-                reorder = reorder, listNames = null, actions = actions,
+                reorder = reorder, listNames = null, actions = rowActions,
                 empty = { NoteCard(R.drawable.ic_circle_check, "All caught up. Nothing left to do.") },
                 topPadding = 8.dp,
             )
         }
-        completedSection("done:", completed, showCompleted, { showCompleted = !showCompleted }, today, null, actions)
+        completedSection("done:", completed, showCompleted, { showCompleted = !showCompleted }, today, null, rowActions)
     }
 }
 
@@ -394,7 +460,11 @@ fun LazyListScope.pendingSection(
         return
     }
     itemsIndexed(tasks, key = { _, task -> prefix + task.id }) { index, task ->
-        TaskRowItem(task, prefix + task.id, GroupPosition.of(index, tasks.size), today, editing, reorder, listNames, actions)
+        // A finished row fades out and the rows below slide up into its place. Not
+        // while reordering: the drag moves rows itself.
+        Box(if (editing) Modifier else Modifier.animateItem(fadeInSpec = tween(180), placementSpec = tween(260, easing = FastOutSlowInEasing), fadeOutSpec = tween(200))) {
+            TaskRowItem(task, prefix + task.id, GroupPosition.of(index, tasks.size), today, editing, reorder, listNames, actions)
+        }
     }
 }
 
@@ -488,7 +558,12 @@ fun TaskRow(
     val colors = Mink.colors
     val due = TaskRules.formatDue(task, today)
     val overdue = TaskRules.isOverdue(task, today)
-    val background = taskTint(task, colors)
+    val background by animateColorAsState(taskTint(task, colors), tween(200), label = "tint")
+    // The strike-through draws across the name from the left when the task is ticked
+    // off (and back when undone); an already completed task starts struck through.
+    val strike by animateFloatAsState(if (task.isDone) 1f else 0f, tween(320, delayMillis = if (task.isDone) 80 else 0, easing = FastOutSlowInEasing), label = "strike")
+    val titleColor by animateColorAsState(if (task.isDone) colors.text3 else colors.text, tween(240), label = "title")
+    var titleLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val description = listOfNotNull(
         task.name,
         if (task.isDone) "Completed" else "Not completed",
@@ -505,10 +580,19 @@ fun TaskRow(
                 Text(
                     task.name,
                     style = MinkType.rowTitle,
-                    color = if (task.isDone) colors.text3 else colors.text,
-                    textDecoration = if (task.isDone) TextDecoration.LineThrough else null,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { titleLayout = it },
+                    modifier = Modifier.drawWithContent {
+                        drawContent()
+                        val layout = titleLayout
+                        if (strike > 0f && layout != null && layout.lineCount > 0) {
+                            val y = (layout.getLineTop(0) + layout.getLineBottom(0)) / 2 + 1.dp.toPx()
+                            val end = layout.getLineRight(0)
+                            drawLine(titleColor, Offset(0f, y), Offset(end * strike, y), strokeWidth = 1.5.dp.toPx())
+                        }
+                    },
                 )
                 if (due != null || listName != null || task.notes.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

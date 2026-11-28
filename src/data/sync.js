@@ -126,22 +126,28 @@ export function createSync({ getState, applyRemote, onStatus, initialPristine = 
     for (const table of TABLES) {
       const list = rows[table];
       if (!list?.length) continue;
-      for (let start = 0; start < list.length; start += 200) {
-        const batch = list.slice(start, start + 200);
-        const { error } = await supabase.from(table).upsert(batch, { onConflict: CONFLICT[table], ignoreDuplicates: false });
-        if (!error) {
-          confirmPushed(meta, table, batch);
-          continue;
-        }
-        if (isTransient(error)) throw error;
-        // One refused row must not hold back the others: retry them one by one.
-        for (const row of batch) {
-          const single = await supabase.from(table).upsert([row], { onConflict: CONFLICT[table] });
-          if (single.error) {
-            if (isTransient(single.error)) throw single.error;
-            problem = `Some changes couldn’t be synced yet (${single.error.message}).`;
-          } else {
-            confirmPushed(meta, table, [row]);
+      // PostgREST applies a batch's combined columns to every row.
+      const groups = table === 'task_lists'
+        ? [list.filter((row) => 'color' in row), list.filter((row) => !('color' in row))]
+        : [list];
+      for (const group of groups) {
+        for (let start = 0; start < group.length; start += 200) {
+          const batch = group.slice(start, start + 200);
+          const { error } = await supabase.from(table).upsert(batch, { onConflict: CONFLICT[table], ignoreDuplicates: false });
+          if (!error) {
+            confirmPushed(meta, table, batch);
+            continue;
+          }
+          if (isTransient(error)) throw error;
+          // One refused row must not hold back the others: retry them one by one.
+          for (const row of batch) {
+            const single = await supabase.from(table).upsert([row], { onConflict: CONFLICT[table] });
+            if (single.error) {
+              if (isTransient(single.error)) throw single.error;
+              problem = `Some changes couldn’t be synced yet (${single.error.message}).`;
+            } else {
+              confirmPushed(meta, table, [row]);
+            }
           }
         }
       }

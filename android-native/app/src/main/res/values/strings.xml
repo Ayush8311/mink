@@ -5,4 +5,13 @@
     <string name="widget_tasks_description">Today’s tasks or one list. Tap the circle to complete, tap a task for more.</string>
     <string name="widget_habits_label">mink habits</string>
     <string name="widget_habits_description">Today’s progress and habits. Tap a habit to check it off.</string>
+    <!-- Sample rows of the widget picker previews (not user data). -->
+    <string name="widget_preview_today">Today</string>
+    <string name="widget_preview_task_1">Pick up groceries</string>
+    <string name="widget_preview_task_2">Call the dentist</string>
+    <string name="widget_preview_task_2_due">Today · 4:30 PM</string>
+    <string name="widget_preview_task_3">Water the plants</string>
+    <string name="widget_preview_habit_1">Read</string>
+    <string name="widget_preview_habit_2">Walk</string>
+    <string name="widget_preview_habit_3">Drink water</string>
 </resources>

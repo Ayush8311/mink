@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Habits widget picker image for Android 11 and older (12+ draws widget_habits_preview). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp" android:height="128dp" android:viewportWidth="250" android:viewportHeight="160">
+    <path android:fillColor="@color/widget_surface"
+        android:pathData="M20,0 h210 a20,20 0 0 1 20,20 v120 a20,20 0 0 1 -20,20 h-210 a20,20 0 0 1 -20,-20 v-120 a20,20 0 0 1 20,-20 Z" />
+    <!-- Progress: two of three -->
+    <path android:fillColor="@color/widget_accent_soft" android:pathData="M18,18 h214 a4,4 0 0 1 0,8 h-214 a4,4 0 0 1 0,-8 Z" />
+    <path android:fillColor="@color/widget_accent" android:pathData="M18,18 h139 a4,4 0 0 1 0,8 h-139 a4,4 0 0 1 0,-8 Z" />
+    <!-- Three habit rows: chip, name, box -->
+    <path android:fillColor="@color/widget_sample_sage_soft" android:pathData="M23,42 h12 a9,9 0 0 1 9,9 v12 a9,9 0 0 1 -9,9 h-12 a9,9 0 0 1 -9,-9 v-12 a9,9 0 0 1 9,-9 Z" />
+    <path android:fillColor="@color/widget_sample_ocean_soft" android:pathData="M23,86 h12 a9,9 0 0 1 9,9 v12 a9,9 0 0 1 -9,9 h-12 a9,9 0 0 1 -9,-9 v-12 a9,9 0 0 1 9,-9 Z" />
+    <path android:fillColor="@color/widget_sample_clay_soft" android:pathData="M23,124 h12 a9,9 0 0 1 9,9 v12 a9,9 0 0 1 -9,9 h-12 a9,9 0 0 1 -9,-9 v-12 a9,9 0 0 1 9,-9 Z" />
+    <path android:fillColor="@color/widget_text2" android:pathData="M56,53 h50 a4,4 0 0 1 0,8 h-50 a4,4 0 0 1 0,-8 Z M56,97 h44 a4,4 0 0 1 0,8 h-44 a4,4 0 0 1 0,-8 Z" />
+    <path android:fillColor="@color/widget_text" android:pathData="M56,135 h76 a4,4 0 0 1 0,8 h-76 a4,4 0 0 1 0,-8 Z" />
+    <path android:fillColor="@color/widget_sample_sage" android:pathData="M216,44 h10 a7,7 0 0 1 7,7 v10 a7,7 0 0 1 -7,7 h-10 a7,7 0 0 1 -7,-7 v-10 a7,7 0 0 1 7,-7 Z" />
+    <path android:fillColor="@color/widget_sample_ocean" android:pathData="M216,88 h10 a7,7 0 0 1 7,7 v10 a7,7 0 0 1 -7,7 h-10 a7,7 0 0 1 -7,-7 v-10 a7,7 0 0 1 7,-7 Z" />
+    <path android:fillColor="@color/widget_fill" android:pathData="M216,126 h10 a7,7 0 0 1 7,7 v10 a7,7 0 0 1 -7,7 h-10 a7,7 0 0 1 -7,-7 v-10 a7,7 0 0 1 7,-7 Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M216,56.4 l2.8,2.8 l5.2,-6.2 M216,100.4 l2.8,2.8 l5.2,-6.2" />
+</vector>

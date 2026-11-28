@@ -1,0 +1,541 @@
+import AppKit
+import MINKCore
+import Network
+import Observation
+import os
+
+private let log = Logger(subsystem: "com.ayush8311.mink", category: "app")
+
+/// Everything the interface shows and every action it can take. Main-actor state holds
+/// plain snapshots; all disk and network work happens on the store and sync actors.
+@MainActor @Observable
+final class AppModel {
+    // Data (snapshots of the database)
+    private(set) var habits: [Habit] = []
+    private(set) var completions: Completions = [:]
+    private(set) var lists: [TaskList] = []
+    private(set) var tasks: [TaskItem] = []
+    private(set) var settings = AppSettings()
+    private(set) var loaded = false
+
+    let notifications = NotificationScheduler()
+    private var reminderConfigurations: [String: ReminderConfiguration] = [:]
+    private var reminderRefresh: Task<Void, Never>?
+
+    func reminders(for id: String?, habit: Bool) -> ReminderConfiguration {
+        if let id { return reminderConfigurations[ReminderConfiguration.key(id, habit: habit)] ?? .init() }
+        let enabled = habit ? settings.notifyNewHabits : settings.notifyNewTasks
+        return .init(enabled: enabled, reminders: enabled ? [Reminder()] : [])
+    }
+
+    func setNotificationDefault(_ enabled: Bool, habit: Bool) {
+        let key = habit ? ReminderConfiguration.habitDefault : ReminderConfiguration.taskDefault
+        perform { try await $0.setSetting(key, json: enabled ? "true" : "false") }
+    }
+
+    func requestNotificationPermission() {
+        Task {
+            await notifications.requestPermission()
+            refreshNotifications()
+        }
+    }
+
+    private func refreshNotifications() {
+        // Offscreen fixture capture must never touch the running app's pending requests.
+        guard !Config.isPreview else { return }
+        reminderRefresh?.cancel()
+        let tasks = tasks, habits = habits, completions = completions
+        let configurations = reminderConfigurations
+        reminderRefresh = Task {
+            let events = await Task.detached(priority: .utility) {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = .autoupdatingCurrent
+                let now = Date()
+                let today = Dates.toKey(now, calendar: calendar)
+                let taskEvents = tasks.flatMap { item -> [ReminderSchedule.Event] in
+                    guard let value = configurations[ReminderConfiguration.key(item.id, habit: false)] else { return [] }
+                    return ReminderSchedule.task(item, configuration: value, now: now, calendar: calendar)
+                }
+                let habitEvents = habits.flatMap { item -> [ReminderSchedule.Event] in
+                    guard let value = configurations[ReminderConfiguration.key(item.id, habit: true)] else { return [] }
+                    return ReminderSchedule.habit(item, configuration: value, completions: completions,
+                                                  today: today, days: 14, now: now, calendar: calendar)
+                }
+                return taskEvents + habitEvents
+            }.value
+            if !Task.isCancelled { notifications.reconcile(events) }
+        }
+    }
+
+    // Time
+    private(set) var today = Dates.todayKey()
+    private(set) var nowClock = TaskRules.clock(Date())
+
+    // Account and sync
+    private(set) var auth: AuthState = .signedOut
+    private(set) var sync = SyncStatus(.signedOut)
+    private(set) var pending = 0
+    var syncAvailable: Bool { api.isConfigured }
+
+    // Navigation
+    var page: Page {
+        didSet {
+            if Page.main.contains(page) || page == .settings { prefs.lastPage = page }
+            if page != oldValue {
+                // The current and the previous page stay alive (see PageHost).
+                alivePages = Array(([page] + alivePages.filter { $0 != page }).prefix(2))
+                onPageChange?()
+            }
+        }
+    }
+    private(set) var alivePages: [Page] = []
+    @ObservationIgnored var onPageChange: (() -> Void)?
+    /// Where a quick-add should put focus (bumped to focus the field).
+    var focusQuickAdd = 0
+    var settingsCategory: SettingsCategory = .general
+    var newHabitTarget: ComposerRequest.Target?
+    private(set) var constrainedPanel = false
+    private var panelModes: [String: String] = [:]
+    var panelMode: PanelMode { panelMode(for: page) }
+
+    func panelMode(for page: Page) -> PanelMode {
+        guard !constrainedPanel else { return .compact }
+        if let raw = panelModes[page.rawValue] ?? prefs.d.string(forKey: "panelMode." + page.rawValue),
+           let mode = PanelMode(rawValue: raw) { return mode }
+        return .compact
+    }
+
+    func setPanelConstraint(_ constrained: Bool) {
+        constrainedPanel = constrained
+    }
+
+    func togglePanelMode() {
+        guard !constrainedPanel else { return }
+        let mode: PanelMode = panelMode == .compact ? .expanded : .compact
+        setPanelMode(mode, for: page)
+    }
+
+    func setPanelMode(_ mode: PanelMode, for page: Page) {
+        prefs.d.set(mode.rawValue, forKey: "panelMode." + page.rawValue)
+        panelModes[page.rawValue] = mode.rawValue
+        if page == self.page { onPageChange?() }
+    }
+
+    func calendarVisible(in target: ComposerRequest.Target) -> Bool {
+        target == .panel ? panelMode(for: .tasks) == .expanded : prefs.calendarVisible
+    }
+
+    var habitGridPositions: [String: String] = [:]
+    var taskCardScroll: [String: String] = [:]
+    private var taskCardChanges = 0
+    var collapsedTaskCards: Set<String> { taskCardState("collapsedTaskCards") }
+    var openCompletedCards: Set<String> { taskCardState("openCompletedCards") }
+
+    private func taskCardState(_ key: String) -> Set<String> {
+        _ = taskCardChanges
+        return Set(prefs.d.stringArray(forKey: key) ?? [])
+    }
+
+    func toggleTaskCard(_ id: String, completed: Bool) {
+        let key = completed ? "openCompletedCards" : "collapsedTaskCards"
+        var values = taskCardState(key)
+        if values.remove(id) == nil { values.insert(id) }
+        prefs.d.set(values.sorted(), forKey: key)
+        taskCardChanges += 1
+    }
+
+    var habitPanelCursor = Dates.todayKey()
+    var habitPanelWeekAnchors: [String: String] = [:]
+    var habitWindowCursor = Dates.todayKey()
+    var habitWindowMode: CalendarMode = .month
+    var settingsCategoryOpen = false
+    var openListId: String?
+    var calendarDay: String?
+
+    func composeNew(_ target: ComposerRequest.Target, page: Page) {
+        let day = page == .today ? today : (page == .tasks && calendarVisible(in: target) ? calendarDay ?? today : nil)
+        compose(target, date: day, listId: page == .tasks ? openListId.flatMap { $0.isEmpty ? nil : $0 } : nil)
+    }
+
+    /// The Add/Edit Task popup currently shown (⌘T, calendar, Add buttons).
+    var composer: ComposerRequest?
+
+    func compose(_ target: ComposerRequest.Target, task: TaskItem? = nil, date: String? = nil, time: String? = nil, listId: String? = nil) {
+        composer = ComposerRequest(task: task, date: date, time: time, listId: listId, target: target)
+    }
+
+    func quickAddToday(_ name: String, target: ComposerRequest.Target) {
+        if settings.notifyNewTasks {
+            composer = ComposerRequest(task: nil, date: today, time: nil, listId: nil, target: target, initialName: name)
+        } else {
+            addTask(TaskFields(name: name, dueDate: today))
+        }
+    }
+
+    struct PendingUndo {
+        let title: String
+        let symbol: String
+        let action: @MainActor () -> Void
+    }
+
+    private(set) var pendingUndo: PendingUndo?
+    private var undoTimer: Task<Void, Never>?
+
+    let prefs: Preferences
+    let store: MinkStore?
+    let storeError: String?
+    private let api: SupabaseAPI
+    private let authManager: AuthManager
+    private let engine: SyncEngine?
+    private let realtime: RealtimeClient
+    private var syncDebounce: Task<Void, Never>?
+    private var wantFullSync = false
+    private var reloadPending = false
+    private var minuteTimer: Timer?
+    private let path = NWPathMonitor()
+    private var online = true
+    private var background: NSBackgroundActivityScheduler?
+    private(set) var panelVisible = false
+
+    init(prefs: Preferences) {
+        self.prefs = prefs
+        page = prefs.lastPage
+        alivePages = [prefs.lastPage]
+        let offline = Config.isPreview || Config.isDevelopment
+        api = SupabaseClient(url: offline ? "" : Config.supabaseURL, publishableKey: offline ? "" : Config.supabaseKey)
+        authManager = AuthManager(api: api, store: offline ? PreviewSessionStore() : KeychainSessionStore())
+        var opened: MinkStore?
+        var failure: String?
+        do {
+            opened = try MinkStore(path: Self.databasePath())
+        } catch {
+            // Never fall back to an empty database silently: say so and keep the file.
+            failure = "MINK couldn't open its database: \(error)"
+            log.error("database open failed")
+        }
+        store = opened
+        storeError = failure
+        let (a, m) = (api, authManager)
+        engine = opened.map { SyncEngine(store: $0, api: a, auth: m) }
+        let hint = Hint()
+        realtime = RealtimeClient(api: a, auth: m) { hint.fire() }
+        hint.target = self
+    }
+
+    /// Bridges Realtime's change hint (on another actor) to a sync request here.
+    private final class Hint: @unchecked Sendable {
+        weak var target: AppModel?
+        func fire() { Task { @MainActor [weak self] in self?.target?.requestSync(after: 0.4) } }
+    }
+
+    /// `MINK_DATA_DIR` points a test or profiling run at a separate database, so it never
+    /// touches the real one.
+    static func databasePath() -> String {
+        let dir: URL
+        if !Config.isDevelopment, let custom = ProcessInfo.processInfo.environment["MINK_DATA_DIR"] {
+            dir = URL(fileURLWithPath: custom, isDirectory: true)
+        } else if Config.isPreview {
+            dir = FileManager.default.temporaryDirectory.appendingPathComponent("MINK-Preview-" + UUID().uuidString, isDirectory: true)
+        } else {
+            dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(Config.isDevelopment ? "MINK Dev" : "MINK", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("mink.sqlite").path
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard let store, let engine else { return }
+        Task {
+            await store.setOnChange { change in
+                Task { @MainActor [weak self] in self?.storeChanged(change) }
+            }
+            await authManager.setOnState { state in
+                Task { @MainActor [weak self] in self?.authChanged(state) }
+            }
+            await engine.setOnStatus { status in
+                Task { @MainActor [weak self] in self?.sync = status }
+            }
+            _ = try? await store.applyRetention()
+            await reload()
+            await engine.restoreStatus()
+            requestSync(after: 0)
+        }
+        observeSystem()
+    }
+
+    private func observeSystem() {
+        let nc = NotificationCenter.default
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, NSApplication.didBecomeActiveNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshNotifications() }
+            }
+        }
+        nc.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.refreshClock(); self.refreshNotifications(); self.retentionAndSync() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.refreshClock(); self.refreshNotifications(); self.retentionAndSync() }
+        }
+        // Connectivity: event-driven, no polling. Sync when the network comes back.
+        path.pathUpdateHandler = { p in
+            let up = p.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasOffline = !self.online
+                self.online = up
+                if up && wasOffline { self.requestSync(after: 0.5) }
+            }
+        }
+        path.start(queue: DispatchQueue(label: "mink.path", qos: .utility))
+        // Periodic background sync and retention, scheduled by macOS for energy efficiency.
+        let b = NSBackgroundActivityScheduler(identifier: "com.ayush8311.mink.sync")
+        b.repeats = true
+        b.interval = 6 * 3600
+        b.tolerance = 3600
+        b.qualityOfService = .utility
+        b.schedule { done in
+            Task { @MainActor [weak self] in
+                self?.retentionAndSync()
+                done(.finished)
+            }
+        }
+        background = b
+    }
+
+    private func retentionAndSync() {
+        Task {
+            _ = try? await store?.applyRetention()
+            requestSync(after: 0)
+        }
+    }
+
+    func panelDidShow() {
+        panelVisible = true
+        refreshClock()
+        // The minute only matters for "overdue today" labels; tick only while visible.
+        minuteTimer?.invalidate()
+        let t = Timer(timeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { self.refreshClock() } }
+        t.tolerance = 5
+        RunLoop.main.add(t, forMode: .common)
+        minuteTimer = t
+        if case .signedIn = auth { Task { await realtime.start() } }
+        requestSync(after: 0)
+    }
+
+    func panelDidHide() {
+        panelVisible = false
+        minuteTimer?.invalidate()
+        minuteTimer = nil
+        Task { await realtime.stop() }
+    }
+
+    private func refreshClock() {
+        let now = Date()
+        let key = Dates.todayKey(now: now)
+        if key != today { today = key }
+        let c = TaskRules.clock(now)
+        if c != nowClock { nowClock = c }
+    }
+
+    // MARK: Data flow
+
+    private func storeChanged(_ change: StoreChange) {
+        if change.local, case .signedIn = auth { requestSync(after: 1.5) }
+        scheduleReload()
+    }
+
+    /// Coalesces bursts of changes into one read.
+    private func scheduleReload() {
+        guard !reloadPending else { return }
+        reloadPending = true
+        Task {
+            reloadPending = false
+            await reload()
+        }
+    }
+
+    func reload() async {
+        guard let store, let snap = try? await store.snapshot() else { return }
+        let remindersChanged = !loaded || snap.tasks != tasks || snap.habits != habits ||
+            snap.completions != completions || snap.reminderConfigurations != reminderConfigurations
+        // Assign only what changed, so views that read other parts don't re-render.
+        if snap.habits != habits { habits = snap.habits }
+        if snap.completions != completions { completions = snap.completions }
+        if snap.lists != lists { lists = snap.lists }
+        if snap.tasks != tasks { tasks = snap.tasks }
+        if snap.settings != settings { settings = snap.settings }
+        reminderConfigurations = snap.reminderConfigurations
+        if remindersChanged { refreshNotifications() }
+        let p = (try? await store.pendingChanges()) ?? 0
+        if p != pending { pending = p }
+        if !loaded { loaded = true }
+        if let openListId, !openListId.isEmpty && !lists.contains(where: { $0.id == openListId }) { self.openListId = nil }
+        // A section hidden (here or on another device) takes its pages with it.
+        if Page.main.contains(page) && !visiblePages.contains(page) { page = visiblePages.first ?? .today }
+    }
+
+    func requestSync(after seconds: Double, full: Bool = false) {
+        guard let engine, api.isConfigured, case .signedIn = auth else { return }
+        // A requested full pull survives being superseded by a later, ordinary request.
+        wantFullSync = wantFullSync || full
+        syncDebounce?.cancel()
+        syncDebounce = Task {
+            if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+            guard !Task.isCancelled else { return }
+            let full = wantFullSync
+            wantFullSync = false
+            await engine.sync(full: full)
+            await reload()
+        }
+    }
+
+    private func authChanged(_ state: AuthState) {
+        let previous = auth
+        auth = state
+        guard previous != state else { return }
+        Task { await realtime.stop() }
+        if case .signedIn = state {
+            requestSync(after: 0, full: true)
+            if panelVisible { Task { await realtime.start() } }
+        } else {
+            Task { await engine?.markSignedOut() }
+        }
+    }
+
+    // MARK: Account
+
+    func signIn(email: String, password: String) async throws { try await authManager.signIn(email: email, password: password) }
+    func signUp(email: String, password: String) async throws -> SignUpResult { try await authManager.signUp(email: email, password: password) }
+
+    /// The cloud keeps the data; this Mac's copy is removed. Pending changes go up first when possible.
+    func signOut() async {
+        if let engine { await engine.sync() }
+        await authManager.signOut()
+        try? await store?.wipeLocalData()
+        await reload()
+    }
+
+    func syncNow() { requestSync(after: 0, full: false) }
+
+    // MARK: Actions (each is one local write; the UI updates from the store)
+
+    private func perform(_ work: @escaping @Sendable (MinkStore) async throws -> Void) {
+        guard let store else { return }
+        Task {
+            do { try await work(store) } catch { log.error("write failed: \(String(describing: error), privacy: .public)") }
+        }
+    }
+
+    func addTask(_ fields: TaskFields, id: String = IDs.new(), reminders: ReminderConfiguration? = nil) { perform { try await $0.addTask(id: id, fields, reminders: reminders) } }
+    func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.updateTask(id, fields, reminders: reminders) } }
+    func setTaskDone(_ id: String, _ done: Bool) { perform { try await $0.setTaskCompleted(id, done) } }
+    func postpone(_ id: String, to day: String) { perform { try await $0.postponeTask(id, to: day) } }
+    func moveTaskSchedule(_ id: String, to destination: MinkStore.TaskScheduleDestination) {
+        guard let store else { return }
+        Task {
+            guard let previous = try? await store.moveTaskSchedule(id, to: destination) else { return }
+            let original: MinkStore.TaskScheduleDestination
+            if let day = previous.dueDate, let time = previous.dueTime { original = .timed(day: day, time: time) }
+            else if let day = previous.dueDate { original = .allDay(day) }
+            else { original = .unscheduled }
+            showUndo("Rescheduled “\(previous.name)”", symbol: "calendar") { [weak self] in
+                self?.perform { _ = try await $0.moveTaskSchedule(id, to: original) }
+            }
+        }
+    }
+
+    var timelineHours: [String: Int] = [:]
+    func moveTask(_ id: String, toList listID: String?) {
+        guard let store else { return }
+        Task {
+            guard let previous = try? await store.moveTask(id, toList: listID) else { return }
+            showUndo("Moved “\(previous.name)”", symbol: "folder") { [weak self] in
+                self?.perform { _ = try await $0.moveTask(id, toList: previous.listId) }
+            }
+        }
+    }
+    func reorderTasks(_ ids: [String]) { perform { try await $0.reorderTasks(ids) } }
+    func clearCompleted(_ ids: Set<String>?) { perform { try await $0.clearCompletedTasks(ids) } }
+
+    func deleteTask(_ id: String) {
+        guard let store else { return }
+        Task {
+            guard let deleted = try? await store.deleteTask(id) else { return }
+            showUndo("Deleted “\(deleted.name)”", symbol: "trash") { [weak self] in
+                self?.perform { _ = try await $0.restoreTask(deleted) }
+            }
+        }
+    }
+
+    private func showUndo(_ title: String, symbol: String, action: @escaping @MainActor () -> Void) {
+        pendingUndo = PendingUndo(title: title, symbol: symbol, action: action)
+        undoTimer?.cancel()
+        undoTimer = Task {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { pendingUndo = nil }
+        }
+    }
+
+    func undoLastChange() {
+        let action = pendingUndo?.action
+        dismissUndo()
+        action?()
+    }
+
+    func dismissUndo() { pendingUndo = nil; undoTimer?.cancel() }
+
+    func reorderTaskCards(_ ids: [String], generalIndex: Int, previousGeneralIndex: Int) {
+        let oldIds = lists.map(\.id)
+        guard let store, ids != oldIds || generalIndex != previousGeneralIndex else { return }
+        Task {
+            do {
+                if ids != oldIds { try await store.reorderTaskLists(ids) }
+                prefs.d.set(generalIndex, forKey: "generalCardIndex")
+                showUndo("Reordered task lists", symbol: "arrow.up.arrow.down") { [weak self] in
+                    self?.prefs.d.set(previousGeneralIndex, forKey: "generalCardIndex")
+                    if ids != oldIds { self?.reorderLists(oldIds) }
+                }
+            } catch { log.error("list reorder failed: \(String(describing: error), privacy: .public)") }
+        }
+    }
+
+    func addList(_ name: String, open: Bool = true) {
+        guard let store else { return }
+        Task {
+            if let id = try? await store.addTaskList(name), open { openListId = id }
+        }
+    }
+    func renameList(_ id: String, _ name: String) { perform { try await $0.renameTaskList(id, name) } }
+    func setListColor(_ id: String, _ color: String) { perform { try await $0.setTaskListColor(id, color) } }
+    func deleteList(_ id: String, deletingTasks: Bool = false) {
+        if openListId == id { openListId = nil }
+        perform { try await $0.deleteTaskList(id, deletingTasks: deletingTasks) }
+    }
+    func reorderLists(_ ids: [String]) { perform { try await $0.reorderTaskLists(ids) } }
+
+    func addHabit(_ f: HabitFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.addHabit(f, reminders: reminders) } }
+    func updateHabit(_ id: String, _ f: HabitFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.updateHabit(id, f, reminders: reminders) } }
+    func deleteHabit(_ id: String) { perform { try await $0.deleteHabit(id) } }
+    func reorderHabits(_ ids: [String]) { perform { try await $0.reorderHabits(ids) } }
+    func setCheckIn(_ habitId: String, day: String, done: Bool) { perform { try await $0.setCompletion(habitId, day: day, done: done) } }
+
+    func setRetention(_ r: TaskRetention) { perform { try await $0.setSetting(AppSettings.taskRetentionKey, json: AppSettings.json(r.rawValue)) } }
+    func setSections(_ s: Sections) { perform { try await $0.setSetting(AppSettings.sectionsKey, json: AppSettings.json(s.rawValue)) } }
+
+    // MARK: Derived
+
+    var visiblePages: [Page] {
+        Page.main.filter { p in
+            switch p {
+            case .tasks: settings.sections.showsTasks
+            case .habits: settings.sections.showsHabits
+            default: true
+            }
+        }
+    }
+
+    func isDone(_ habitId: String, _ day: String) -> Bool { completions[habitId]?.contains(day) == true }
+}

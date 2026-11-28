@@ -1,0 +1,88 @@
+# Builds MINK for Windows (windows/): WinUI 3 + Windows App SDK, packaged as MSIX.
+#
+#   Push or pull request touching windows/ or shared/ → core tests on Linux (fast), then the
+#     full Windows build, the same tests on Windows, and test-signed MSIX + portable zip
+#     artifacts (x64 and arm64).
+#   Actions → Desktop (Windows) → Run workflow → the same, by hand.
+#
+# Artifacts only: this workflow never creates or edits a GitHub Release.
+#
+# Signing: without secrets the MSIX is signed with a throwaway self-signed test
+# certificate (CN=MINK), uploaded as MINK-test.cer so a tester can trust it. To sign
+# with a real certificate, add repository secrets
+#   WINDOWS_CERT_PFX_BASE64   the code-signing certificate (.pfx), base64-encoded
+#   WINDOWS_CERT_PASSWORD     its password
+#   WINDOWS_CERT_PUBLISHER    its subject, e.g. "CN=Your Name, O=…" (becomes the MSIX Publisher)
+# Repository variables (public values, same as the web app):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY  (without them the build is local-only)
+
+name: Desktop (Windows)
+
+on:
+  push:
+    paths: ['windows/**']
+  pull_request:
+    paths: ['windows/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    if: vars.ENABLE_WINDOWS_BUILDS == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet test windows/tests/Mink.Core.Tests -c Release
+
+  windows:
+    needs: core-tests
+    runs-on: windows-latest
+    env:
+      MINK_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      MINK_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Signing certificate
+        id: cert
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          PUBLISHER: ${{ secrets.WINDOWS_CERT_PUBLISHER }}
+        run: |
+          if ($env:PFX) {
+            $path = Join-Path $env:RUNNER_TEMP 'mink.pfx'
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
+            "args=-CertPath `"$path`" -CertPassword `"$env:PFX_PASSWORD`" -Publisher `"$env:PUBLISHER`"" >> $env:GITHUB_OUTPUT
+          } else {
+            "args=" >> $env:GITHUB_OUTPUT
+          }
+      - name: Test and package
+        shell: pwsh
+        run: |
+          $build = (git rev-list --count HEAD)
+          $cmd = "./windows/scripts/package.ps1 -Arch x64,arm64 -BuildNumber $build ${{ steps.cert.outputs.args }}"
+          Invoke-Expression $cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mink-windows
+          path: |
+            windows/dist/*.msix
+            windows/dist/*.zip
+            windows/dist/*.cer
+            windows/dist/SHA256SUMS.txt
+          if-no-files-found: error

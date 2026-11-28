@@ -1,0 +1,576 @@
+import Foundation
+
+/// What a change touched, and whether it was made on this Mac (local changes are pushed).
+public struct StoreChange: Sendable, Equatable {
+    public enum Kind: Sendable { case habits, tasks, settings, all }
+    public var kind: Kind
+    public var local: Bool
+}
+
+/// Everything the interface shows, read in one go.
+public struct Snapshot: Sendable, Equatable {
+    public var habits: [Habit] = []
+    public var completions: Completions = [:]
+    public var lists: [TaskList] = []
+    public var tasks: [TaskItem] = []
+    public var settings: AppSettings = AppSettings()
+    public var reminderConfigurations: [String: ReminderConfiguration] = [:]
+    public init() {}
+}
+
+/// The local database and the only writer, like Android's `MinkRepository`. Every
+/// change is one SQLite write marked `dirty` (the durable outbox the sync engine
+/// pushes), so everything works offline and survives restarts. An actor, so no
+/// disk work ever runs on the main thread.
+public actor MinkStore {
+    let db: SQLiteDB
+    let clock: @Sendable () -> Int64
+    let today: @Sendable () -> String
+    private var onChange: (@Sendable (StoreChange) -> Void)?
+
+    public static let metaOwner = "owner.userId"
+    public static let metaPristine = "pristine"
+
+    /// Opens (or creates) the database. A new database starts with the default habits.
+    public init(
+        path: String,
+        clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+        today: @escaping @Sendable () -> String = { Dates.todayKey() },
+        seedDefaults: Bool = true
+    ) throws {
+        let database = try SQLiteDB(path: path)
+        let fresh = database.userVersion == 0
+        try Self.migrate(database)
+        if fresh && seedDefaults {
+            try database.transaction {
+                try Self.seedDefaults(database, today: today(), stamp: clock())
+                try database.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, 'true')", .text(Self.metaPristine))
+            }
+        }
+        db = database
+        self.clock = clock
+        self.today = today
+    }
+
+    public func setOnChange(_ handler: @escaping @Sendable (StoreChange) -> Void) { onChange = handler }
+
+    // MARK: Schema
+
+    static func migrate(_ db: SQLiteDB) throws {
+        if db.userVersion < 1 {
+            try db.transaction {
+                try db.exec("""
+                CREATE TABLE IF NOT EXISTS habits (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, emoji TEXT,
+                  color TEXT NOT NULL, createdOn TEXT, schedule TEXT, position REAL NOT NULL, deleted INTEGER NOT NULL,
+                  updatedAt INTEGER NOT NULL, dirty INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS habits_dirty ON habits(dirty);
+                CREATE TABLE IF NOT EXISTS completions (habitId TEXT NOT NULL, day TEXT NOT NULL, done INTEGER NOT NULL,
+                  updatedAt INTEGER NOT NULL, dirty INTEGER NOT NULL, PRIMARY KEY (habitId, day));
+                CREATE INDEX IF NOT EXISTS completions_dirty ON completions(dirty);
+                CREATE TABLE IF NOT EXISTS task_lists (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, createdAt INTEGER NOT NULL,
+                  position REAL NOT NULL, deleted INTEGER NOT NULL, updatedAt INTEGER NOT NULL, dirty INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS task_lists_dirty ON task_lists(dirty);
+                CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY NOT NULL, listId TEXT, name TEXT NOT NULL, notes TEXT NOT NULL,
+                  dueDate TEXT, dueTime TEXT, priority TEXT, completedAt INTEGER, createdAt INTEGER NOT NULL, position REAL NOT NULL,
+                  deleted INTEGER NOT NULL, updatedAt INTEGER NOT NULL, dirty INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS tasks_dirty ON tasks(dirty);
+                CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updatedAt INTEGER NOT NULL, dirty INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                """)
+            }
+            db.userVersion = 1
+        }
+        if db.userVersion < 2 {
+            try db.transaction {
+                try db.exec("ALTER TABLE task_lists ADD COLUMN color TEXT; PRAGMA user_version = 2;")
+            }
+        }
+    }
+
+    static func seedDefaults(_ db: SQLiteDB, today: String, stamp: Int64) throws {
+        var position = (try db.query("SELECT COALESCE(MAX(position), -1) FROM habits") { $0.double(0) }.first ?? -1) + 1
+        for (name, icon, color) in HabitOptions.defaultHabits {
+            try writeHabit(db, HabitEntity(id: IDs.new(), name: name, icon: icon, emoji: nil, color: color, createdOn: today,
+                                           schedule: nil, position: position, deleted: false, updatedAt: stamp, dirty: true))
+            position += 1
+        }
+    }
+
+    // MARK: Row access
+
+    static let habitCols = "id, name, icon, emoji, color, createdOn, schedule, position, deleted, updatedAt, dirty"
+    static func habit(_ r: SQLiteDB.Row) -> HabitEntity {
+        HabitEntity(id: r.text(0), name: r.text(1), icon: r.text(2), emoji: r.textOrNil(3), color: r.text(4), createdOn: r.textOrNil(5),
+                    schedule: r.textOrNil(6), position: r.double(7), deleted: r.bool(8), updatedAt: r.int64(9), dirty: r.bool(10))
+    }
+    static func writeHabit(_ db: SQLiteDB, _ h: HabitEntity) throws {
+        try db.run("INSERT OR REPLACE INTO habits(\(habitCols)) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   .text(h.id), .text(h.name), .text(h.icon), .of(h.emoji), .text(h.color), .of(h.createdOn), .of(h.schedule),
+                   .real(h.position), .of(h.deleted), .int(h.updatedAt), .of(h.dirty))
+    }
+
+    static let taskCols = "id, listId, name, notes, dueDate, dueTime, priority, completedAt, createdAt, position, deleted, updatedAt, dirty"
+    static func task(_ r: SQLiteDB.Row) -> TaskEntity {
+        TaskEntity(id: r.text(0), listId: r.textOrNil(1), name: r.text(2), notes: r.text(3), dueDate: r.textOrNil(4), dueTime: r.textOrNil(5),
+                   priority: r.textOrNil(6), completedAt: r.int64OrNil(7), createdAt: r.int64(8), position: r.double(9),
+                   deleted: r.bool(10), updatedAt: r.int64(11), dirty: r.bool(12))
+    }
+    static func writeTask(_ db: SQLiteDB, _ t: TaskEntity) throws {
+        try db.run("INSERT OR REPLACE INTO tasks(\(taskCols)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   .text(t.id), .of(t.listId), .text(t.name), .text(t.notes), .of(t.dueDate), .of(t.dueTime), .of(t.priority),
+                   .of(t.completedAt), .int(t.createdAt), .real(t.position), .of(t.deleted), .int(t.updatedAt), .of(t.dirty))
+    }
+
+    static let listCols = "id, name, createdAt, position, deleted, updatedAt, dirty, color"
+    static func list(_ r: SQLiteDB.Row) -> TaskListEntity {
+        TaskListEntity(id: r.text(0), name: r.text(1), createdAt: r.int64(2), position: r.double(3), deleted: r.bool(4), updatedAt: r.int64(5), dirty: r.bool(6), color: r.textOrNil(7))
+    }
+    static func writeList(_ db: SQLiteDB, _ l: TaskListEntity) throws {
+        try db.run("INSERT OR REPLACE INTO task_lists(\(listCols)) VALUES (?,?,?,?,?,?,?,?)",
+                   .text(l.id), .text(l.name), .int(l.createdAt), .real(l.position), .of(l.deleted), .int(l.updatedAt), .of(l.dirty), .of(l.color))
+    }
+
+    static func completion(_ r: SQLiteDB.Row) -> CompletionEntity {
+        CompletionEntity(habitId: r.text(0), day: r.text(1), done: r.bool(2), updatedAt: r.int64(3), dirty: r.bool(4))
+    }
+    static func writeCompletion(_ db: SQLiteDB, _ c: CompletionEntity) throws {
+        try db.run("INSERT OR REPLACE INTO completions(habitId, day, done, updatedAt, dirty) VALUES (?,?,?,?,?)",
+                   .text(c.habitId), .text(c.day), .of(c.done), .int(c.updatedAt), .of(c.dirty))
+    }
+
+    static func writeSetting(_ db: SQLiteDB, _ s: SettingEntity) throws {
+        try db.run("INSERT OR REPLACE INTO settings(key, value, updatedAt, dirty) VALUES (?,?,?,?)", .text(s.key), .text(s.value), .int(s.updatedAt), .of(s.dirty))
+    }
+
+    func getHabit(_ id: String) throws -> HabitEntity? { try db.query("SELECT \(Self.habitCols) FROM habits WHERE id = ?", .text(id), map: Self.habit).first }
+    func getTask(_ id: String) throws -> TaskEntity? { try db.query("SELECT \(Self.taskCols) FROM tasks WHERE id = ?", .text(id), map: Self.task).first }
+    func getList(_ id: String) throws -> TaskListEntity? { try db.query("SELECT \(Self.listCols) FROM task_lists WHERE id = ?", .text(id), map: Self.list).first }
+    func getCompletion(_ habitId: String, _ day: String) throws -> CompletionEntity? {
+        try db.query("SELECT habitId, day, done, updatedAt, dirty FROM completions WHERE habitId = ? AND day = ?", .text(habitId), .text(day), map: Self.completion).first
+    }
+    func getSetting(_ key: String) throws -> SettingEntity? {
+        try db.query("SELECT key, value, updatedAt, dirty FROM settings WHERE key = ?", .text(key)) {
+            SettingEntity(key: $0.text(0), value: $0.text(1), updatedAt: $0.int64(2), dirty: $0.bool(3))
+        }.first
+    }
+
+    func activeHabits() throws -> [HabitEntity] { try db.query("SELECT \(Self.habitCols) FROM habits WHERE deleted = 0 ORDER BY position, id", map: Self.habit) }
+    func activeTasks() throws -> [TaskEntity] { try db.query("SELECT \(Self.taskCols) FROM tasks WHERE deleted = 0 ORDER BY position, createdAt, id", map: Self.task) }
+    func activeLists() throws -> [TaskListEntity] { try db.query("SELECT \(Self.listCols) FROM task_lists WHERE deleted = 0 ORDER BY position, createdAt, id", map: Self.list) }
+    func maxPosition(_ table: String) throws -> Double { try db.query("SELECT COALESCE(MAX(position), -1) FROM \(table)") { $0.double(0) }.first ?? -1 }
+
+    // MARK: Reading
+
+    public func snapshot() throws -> Snapshot {
+        var s = Snapshot()
+        s.habits = try activeHabits().map(\.domain)
+        var completions: Completions = [:]
+        for (h, d) in try db.query("SELECT habitId, day FROM completions WHERE done = 1", map: { ($0.text(0), $0.text(1)) }) {
+            completions[h, default: []].insert(d)
+        }
+        s.completions = completions
+        s.lists = try activeLists().map(\.domain)
+        let listIds = Set(s.lists.map(\.id))
+        // A task whose list is gone shows in no list (web: withValidList).
+        s.tasks = try activeTasks().map { var t = $0.domain; if let l = t.listId, !listIds.contains(l) { t.listId = nil }; return t }
+        s.settings = try currentSettings()
+        let decoder = JSONDecoder()
+        for (key, value) in try db.query("SELECT key, value FROM settings WHERE key GLOB 'reminder.*'", map: { ($0.text(0), $0.text(1)) }) {
+            s.reminderConfigurations[key] = try? decoder.decode(ReminderConfiguration.self, from: Data(value.utf8))
+        }
+        return s
+    }
+
+    public func currentSettings() throws -> AppSettings {
+        var values: [String: String] = [:]
+        for (k, v) in try db.query("SELECT key, value FROM settings", map: { ($0.text(0), $0.text(1)) }) { values[k] = v }
+        return AppSettings.from(values)
+    }
+
+    public func task(_ id: String) throws -> TaskItem? { try getTask(id).flatMap { $0.deleted ? nil : $0.domain } }
+
+    // MARK: Stamping
+
+    /// updatedAt for a change: now, but always after the row's previous version.
+    func stamp(_ previous: Int64?) -> Int64 { max(clock(), (previous ?? 0) + 1) }
+
+    private func touched(_ kind: StoreChange.Kind) throws {
+        try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, 'false')", .text(Self.metaPristine))
+        onChange?(StoreChange(kind: kind, local: true))
+    }
+
+    // MARK: Habits
+
+    func normalise(_ f: HabitFields) -> HabitFields {
+        HabitFields(name: String(f.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(HabitOptions.maxName)),
+                    icon: HabitOptions.isIcon(f.icon) ? f.icon : HabitOptions.defaultIcon,
+                    emoji: HabitOptions.isEmoji(f.emoji) ? f.emoji : nil,
+                    color: HabitOptions.normalizeColor(f.color),
+                    schedule: Schedule.normalize(f.schedule))
+    }
+
+    @discardableResult
+    public func addHabit(_ fields: HabitFields, reminders: ReminderConfiguration? = nil) throws -> String? {
+        let clean = normalise(fields)
+        guard !clean.name.isEmpty else { return nil }
+        let id = IDs.new()
+        try db.transaction {
+            try Self.writeHabit(db, HabitEntity(id: id, name: clean.name, icon: clean.icon, emoji: clean.emoji, color: clean.color,
+                                                createdOn: today(), schedule: clean.schedule?.map(String.init).joined(separator: ","),
+                                                position: try maxPosition("habits") + 1, deleted: false, updatedAt: stamp(nil), dirty: true))
+            try writeReminders(reminders, id: id, habit: true)
+        }
+        try touched(.habits)
+        return id
+    }
+
+    public func updateHabit(_ id: String, _ fields: HabitFields, reminders: ReminderConfiguration? = nil) throws {
+        guard var h = try getHabit(id), !h.deleted else { return }
+        let clean = normalise(fields)
+        guard !clean.name.isEmpty else { return }
+        h.name = clean.name; h.icon = clean.icon; h.emoji = clean.emoji; h.color = clean.color
+        h.schedule = clean.schedule?.map(String.init).joined(separator: ",")
+        h.updatedAt = stamp(h.updatedAt); h.dirty = true
+        try db.transaction {
+            try Self.writeHabit(db, h)
+            try writeReminders(reminders, id: id, habit: true)
+        }
+        try touched(.habits)
+    }
+
+    /// Removes the habit; its check-ins stay recorded (hidden with it).
+    public func deleteHabit(_ id: String) throws {
+        guard var h = try getHabit(id), !h.deleted else { return }
+        h.deleted = true; h.updatedAt = stamp(h.updatedAt); h.dirty = true
+        try Self.writeHabit(db, h)
+        try touched(.habits)
+    }
+
+    public func reorderHabits(_ orderedIds: [String]) throws {
+        try db.transaction {
+            let active = try activeHabits()
+            let changes = Ordering.reorderSubset(active.map { ($0.id, $0.position) }, orderedIds)
+            for var h in active where changes[h.id] != nil {
+                h.position = changes[h.id]!; h.updatedAt = stamp(h.updatedAt); h.dirty = true
+                try Self.writeHabit(db, h)
+            }
+        }
+        try touched(.habits)
+    }
+
+    /// Sets one habit's check-in on one day. Future days can't be checked off.
+    public func setCompletion(_ habitId: String, day: String, done: Bool) throws {
+        guard day <= today(), let h = try getHabit(habitId), !h.deleted else { return }
+        let current = try getCompletion(habitId, day)
+        guard (current?.done ?? false) != done else { return }
+        try Self.writeCompletion(db, CompletionEntity(habitId: habitId, day: day, done: done, updatedAt: stamp(current?.updatedAt), dirty: true))
+        try touched(.habits)
+    }
+
+    public func toggleCompletion(_ habitId: String, day: String) throws {
+        let done = try getCompletion(habitId, day)?.done ?? false
+        try setCompletion(habitId, day: day, done: !done)
+    }
+
+    // MARK: Tasks
+
+    private func listExists(_ id: String) throws -> Bool { try getList(id).map { !$0.deleted } ?? false }
+
+    /// `id` is fixed when the editor opens, so submitting twice can't add a second copy.
+    @discardableResult
+    public func addTask(id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) throws -> Bool {
+        let clean = TaskRules.normalise(fields)
+        guard !clean.name.isEmpty else { return false }
+        let added: Bool = try db.transaction {
+            if try getTask(id) != nil { return false }
+            let listId = try clean.listId.flatMap { try listExists($0) ? $0 : nil }
+            try Self.writeTask(db, TaskEntity(id: id, listId: listId, name: clean.name, notes: clean.notes, dueDate: clean.dueDate,
+                                              dueTime: clean.dueTime, priority: clean.priority?.rawValue, completedAt: nil, createdAt: clock(),
+                                              position: try maxPosition("tasks") + 1, deleted: false, updatedAt: stamp(nil), dirty: true))
+            try writeReminders(reminders, id: id, habit: false)
+            return true
+        }
+        if added { try touched(.tasks) }
+        return added
+    }
+
+    public func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) throws {
+        guard var t = try getTask(id), !t.deleted else { return }
+        let clean = TaskRules.normalise(fields)
+        guard !clean.name.isEmpty else { return }
+        t.listId = try clean.listId.flatMap { try listExists($0) ? $0 : nil }
+        t.name = clean.name; t.notes = clean.notes; t.dueDate = clean.dueDate; t.dueTime = clean.dueTime
+        t.priority = clean.priority?.rawValue; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+        try db.transaction {
+            try Self.writeTask(db, t)
+            try writeReminders(reminders, id: id, habit: false)
+        }
+        try touched(.tasks)
+    }
+
+    public enum TaskScheduleDestination: Sendable {
+        case day(String)
+        case allDay(String)
+        case timed(day: String, time: String)
+        case unscheduled
+    }
+
+    public func postponeTask(_ id: String, to day: String) throws {
+        try moveTaskSchedule(id, to: .day(day))
+    }
+
+    /// Changes the schedule on the existing row and retains the reminder configuration.
+    @discardableResult
+    public func moveTaskSchedule(_ id: String, to destination: TaskScheduleDestination) throws -> TaskItem? {
+        guard var task = try getTask(id), !task.deleted else { return nil }
+        let previous = task.domain
+        let day: String?
+        let time: String?
+        switch destination {
+        case .day(let date):
+            (day, time) = (date, task.dueTime)
+        case .allDay(let date):
+            (day, time) = (date, nil)
+        case .timed(let date, let clock):
+            guard TaskRules.isTime(clock) else { return nil }
+            (day, time) = (date, clock)
+        case .unscheduled:
+            (day, time) = (nil, nil)
+        }
+        if let day, !Dates.isDateKey(day) { return nil }
+        guard task.dueDate != day || task.dueTime != time else { return nil }
+        task.dueDate = day
+        task.dueTime = time
+        task.updatedAt = stamp(task.updatedAt)
+        task.dirty = true
+        try Self.writeTask(db, task)
+        try touched(.tasks)
+        return previous
+    }
+
+    @discardableResult
+    public func moveTask(_ id: String, toList listID: String?) throws -> TaskItem? {
+        if let listID, try !listExists(listID) { return nil }
+        guard var task = try getTask(id), !task.deleted, task.listId != listID else { return nil }
+        let previous = task.domain
+        task.listId = listID
+        task.updatedAt = stamp(task.updatedAt)
+        task.dirty = true
+        try Self.writeTask(db, task)
+        try touched(.tasks)
+        return previous
+    }
+
+    /// Completing stamps completedAt (the retention clock); reopening clears it.
+    public func setTaskCompleted(_ id: String, _ completed: Bool) throws {
+        guard var t = try getTask(id), !t.deleted, (t.completedAt != nil) != completed else { return }
+        t.completedAt = completed ? clock() : nil; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+        try Self.writeTask(db, t)
+        try touched(.tasks)
+    }
+
+    /// Returns the deleted task, for Undo.
+    @discardableResult
+    public func deleteTask(_ id: String) throws -> TaskItem? {
+        guard var t = try getTask(id), !t.deleted else { return nil }
+        let before = t.domain
+        t.deleted = true; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+        try Self.writeTask(db, t)
+        try touched(.tasks)
+        return before
+    }
+
+    /// Undo of a deletion: deletions are permanent once synced, so the task comes back
+    /// as a copy with a new id, in the same place, with the same content and completion.
+    @discardableResult
+    public func restoreTask(_ task: TaskItem) throws -> String {
+        let id = IDs.new()
+        try db.transaction {
+            let listId = try task.listId.flatMap { try listExists($0) ? $0 : nil }
+            try Self.writeTask(db, TaskEntity(id: id, listId: listId, name: task.name, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime,
+                                              priority: task.priority?.rawValue, completedAt: task.completedAt, createdAt: task.createdAt,
+                                              position: task.position, deleted: false, updatedAt: stamp(nil), dirty: true))
+            if let old = try getSetting(ReminderConfiguration.key(task.id, habit: false)) {
+                try Self.writeSetting(db, SettingEntity(key: ReminderConfiguration.key(id, habit: false),
+                                                        value: old.value, updatedAt: stamp(nil), dirty: true))
+            }
+        }
+        try touched(.tasks)
+        return id
+    }
+
+    /// Deletes completed tasks only (optionally only those in `ids`); returns how many.
+    @discardableResult
+    public func clearCompletedTasks(_ ids: Set<String>? = nil) throws -> Int {
+        let count: Int = try db.transaction {
+            var n = 0
+            for var t in try db.query("SELECT \(Self.taskCols) FROM tasks WHERE deleted = 0 AND completedAt IS NOT NULL", map: Self.task) where ids?.contains(t.id) ?? true {
+                t.deleted = true; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+                try Self.writeTask(db, t)
+                n += 1
+            }
+            return n
+        }
+        if count > 0 { try touched(.tasks) }
+        return count
+    }
+
+    /// `orderedIds` in their new order; tasks not named keep their places.
+    public func reorderTasks(_ orderedIds: [String]) throws {
+        try db.transaction {
+            let active = try activeTasks()
+            let changes = Ordering.reorderSubset(active.map { ($0.id, $0.position) }, orderedIds)
+            for var t in active where changes[t.id] != nil {
+                t.position = changes[t.id]!; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+                try Self.writeTask(db, t)
+            }
+        }
+        try touched(.tasks)
+    }
+
+    // MARK: Task lists
+
+    @discardableResult
+    public func addTaskList(_ name: String) throws -> String? {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(TaskRules.maxListName))
+        guard !clean.isEmpty else { return nil }
+        let id = IDs.new()
+        try Self.writeList(db, TaskListEntity(id: id, name: clean, createdAt: clock(), position: try maxPosition("task_lists") + 1,
+                                              deleted: false, updatedAt: stamp(nil), dirty: true))
+        try touched(.tasks)
+        return id
+    }
+
+    public func renameTaskList(_ id: String, _ name: String) throws {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(TaskRules.maxListName))
+        guard !clean.isEmpty, var l = try getList(id), !l.deleted else { return }
+        l.name = clean; l.updatedAt = stamp(l.updatedAt); l.dirty = true
+        try Self.writeList(db, l)
+        try touched(.tasks)
+    }
+
+    public func setTaskListColor(_ id: String, _ color: String) throws {
+        guard color.utf8.count == 7, color.hasPrefix("#"),
+              color.dropFirst().utf8.allSatisfy({ "0123456789abcdefABCDEF".utf8.contains($0) }),
+              var list = try getList(id), !list.deleted, list.color != color else { return }
+        list.color = color
+        list.updatedAt = stamp(list.updatedAt)
+        list.dirty = true
+        try Self.writeList(db, list)
+        try touched(.tasks)
+    }
+
+    /// The list goes. By default its tasks stay, in no list (General Tasks), like Android
+    /// and the web; with `deletingTasks` they are deleted (tombstoned) with it, in the same
+    /// transaction.
+    public func deleteTaskList(_ id: String, deletingTasks: Bool = false) throws {
+        try db.transaction {
+            guard var l = try getList(id) else { return }
+            for var t in try db.query("SELECT \(Self.taskCols) FROM tasks WHERE deleted = 0 AND listId = ?", .text(id), map: Self.task) {
+                if deletingTasks { t.deleted = true } else { t.listId = nil }
+                t.updatedAt = stamp(t.updatedAt); t.dirty = true
+                try Self.writeTask(db, t)
+            }
+            l.deleted = true; l.updatedAt = stamp(l.updatedAt); l.dirty = true
+            try Self.writeList(db, l)
+        }
+        try touched(.tasks)
+    }
+
+    public func reorderTaskLists(_ orderedIds: [String]) throws {
+        try db.transaction {
+            let active = try activeLists()
+            let changes = Ordering.reorderSubset(active.map { ($0.id, $0.position) }, orderedIds)
+            for var l in active where changes[l.id] != nil {
+                l.position = changes[l.id]!; l.updatedAt = stamp(l.updatedAt); l.dirty = true
+                try Self.writeList(db, l)
+            }
+        }
+        try touched(.tasks)
+    }
+
+    // MARK: Settings
+
+    private func writeReminders(_ configuration: ReminderConfiguration?, id: String, habit: Bool) throws {
+        guard let configuration else { return }
+        let key = ReminderConfiguration.key(id, habit: habit)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let value = String(decoding: try encoder.encode(configuration), as: UTF8.self)
+        let current = try getSetting(key)
+        guard current?.value != value, configuration.enabled || current != nil else { return }
+        try Self.writeSetting(db, SettingEntity(key: key, value: value, updatedAt: stamp(current?.updatedAt), dirty: true))
+    }
+
+    /// `json` is the JSON value (e.g. `"\"2d\""` or `"true"`).
+    public func setSetting(_ key: String, json: String) throws {
+        let current = try getSetting(key)
+        guard current?.value != json else { return }
+        try Self.writeSetting(db, SettingEntity(key: key, value: json, updatedAt: stamp(current?.updatedAt), dirty: true))
+        onChange?(StoreChange(kind: .settings, local: true))
+    }
+
+    // MARK: Retention
+
+    /// Deletes completed tasks past the retention period (default 48 h after completion).
+    /// Idempotent and safe on every device: it only tombstones tasks that are completed
+    /// now, re-read inside the transaction. Returns how many tasks were deleted.
+    @discardableResult
+    public func applyRetention() throws -> Int { try retention().deleted }
+
+    /// Retention, also saying whether it recorded `retentionSince` (a change to push).
+    func retention() throws -> (deleted: Int, wroteSetting: Bool) {
+        let settings = try currentSettings()
+        guard settings.taskRetention != .never else { return (0, false) }
+        let since: Int64
+        let wrote = settings.retentionSince == nil
+        if let s = settings.retentionSince { since = s } else {
+            since = clock()
+            try setSetting(AppSettings.retentionSinceKey, json: String(since))
+        }
+        let now = clock()
+        let count: Int = try db.transaction {
+            var n = 0
+            for var t in try db.query("SELECT \(Self.taskCols) FROM tasks WHERE deleted = 0 AND completedAt IS NOT NULL", map: Self.task)
+            where TaskRules.isExpired(t.domain, retention: settings.taskRetention, retentionSince: since, now: now) {
+                t.deleted = true; t.updatedAt = stamp(t.updatedAt); t.dirty = true
+                try Self.writeTask(db, t)
+                n += 1
+            }
+            return n
+        }
+        if count > 0 { onChange?(StoreChange(kind: .tasks, local: true)) }
+        return (count, wrote)
+    }
+
+    // MARK: Device copy
+
+    public func meta(_ key: String) throws -> String? { try db.query("SELECT value FROM meta WHERE key = ?", .text(key)) { $0.text(0) }.first }
+    public func putMeta(_ key: String, _ value: String) throws { try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", .text(key), .text(value)) }
+    public func removeMeta(_ key: String) throws { try db.run("DELETE FROM meta WHERE key = ?", .text(key)) }
+
+    public func pendingChanges() throws -> Int {
+        try ["habits", "completions", "task_lists", "tasks", "settings"].reduce(0) { sum, t in
+            sum + (try db.query("SELECT COUNT(*) FROM \(t) WHERE dirty = 1") { $0.int(0) }.first ?? 0)
+        }
+    }
+
+    /// True while the only data is the untouched default habits of a new installation.
+    public func isPristine() throws -> Bool { try meta(Self.metaPristine) == "true" }
+
+    /// Removes every habit, task, list, check-in and setting here (account switch, sign-out).
+    public func wipeLocalData() throws {
+        try db.transaction {
+            try db.exec("DELETE FROM habits; DELETE FROM completions; DELETE FROM task_lists; DELETE FROM tasks; DELETE FROM settings;")
+            try db.run("DELETE FROM meta WHERE key LIKE 'sync.%'")
+            try db.run("DELETE FROM meta WHERE key = ?", .text(Self.metaOwner))
+            try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, 'true')", .text(Self.metaPristine))
+        }
+        onChange?(StoreChange(kind: .all, local: false))
+    }
+
+    /// Raw SQL, for tests only.
+    func execForTesting(_ sql: String) throws { try db.exec(sql) }
+
+    func notifyRemote(_ kind: StoreChange.Kind) { onChange?(StoreChange(kind: kind, local: false)) }
+}

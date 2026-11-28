@@ -1,139 +1,58 @@
-# Publishes a GitHub Release when a version tag is pushed, for example:
-#
-#   git tag -a v1.0.0 -m "Habit v1.0.0" && git push origin v1.0.0
-#
-# Ordinary commits never trigger it. Before anything is published it checks that:
-#   - the tag is semantic (vMAJOR.MINOR.PATCH, optionally -rc.1 etc. for pre-releases),
-#   - it matches "version" in package.json and points at a commit on main,
-#   - release notes exist in .github/release-notes/<tag>.md,
-#   - tests pass, the production build succeeds and passes scripts/verify-dist.mjs,
-#   - the live app is reachable (GitHub Pages, or the APP_URL repository variable).
-# Re-running it for a tag that already has a release changes nothing.
-#
-# "Run workflow" from the Actions tab is a dry run: every check except publishing.
-#
-# Deployment is separate: deploy-pages.yml publishes the website; this workflow only
-# records the version. Habit is a web app (PWA), so the release carries notes and a
-# zipped static build for self-hosting, never an APK/IPA.
-
-name: Release
-
+name: Draft web release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version to check, e.g. v1.0.0 (dry run: nothing is published)'
+        description: Existing web release tag (v2.0.0 format)
         required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
-env:
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
-
 jobs:
-  build:
+  archive:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Validate version tag
-        run: |
-          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::'$TAG' is not a version tag like v1.2.3 or v1.2.3-rc.1"; exit 1
-          fi
-          version=$(node -p "require('./package.json').version")
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::Tag $TAG does not match package.json version $version. Run: npm version ${TAG#v} --no-git-tag-version, commit, then tag."; exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$TAG must point at a commit on main"; exit 1
-          fi
-          if [ ! -s ".github/release-notes/$TAG.md" ]; then
-            echo "::error::Write the release notes first: .github/release-notes/$TAG.md"; exit 1
-          fi
-
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - run: npm ci
-      - run: npm test
-
-      # Built for the root of a domain: the attachment is for self-hosting. The
-      # GitHub Pages site is built separately by deploy-pages.yml with its own base path.
-      - run: npm run build
-      - run: npm run verify
-
-      - name: Package the web build
+      - run: npm ci && npm test && npm run build && npm run verify
+      - name: Validate and package
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          cd dist && zip -qr "../habit-$TAG-web.zip" . && cd ..
-          sha256sum "habit-$TAG-web.zip" > "habit-$TAG-web.zip.sha256"
-          cat "habit-$TAG-web.zip.sha256"
-
+          [[ "$TAG" == "v$(node -p "require('./package.json').version")" ]]
+          (cd dist && zip -qr "../MINK-Web-$TAG.zip" .)
+          sha256sum "MINK-Web-$TAG.zip" > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: release-files
+          name: web-release
           path: |
-            habit-${{ env.TAG }}-web.zip
-            habit-${{ env.TAG }}-web.zip.sha256
-          retention-days: 7
-
-  publish:
-    needs: build
-    if: github.event_name == 'push'
+            MINK-Web-*.zip
+            SHA256SUMS
+  draft:
+    needs: archive
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create the release
-      pages: read # look up the GitHub Pages URL
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      APP_URL: ${{ vars.APP_URL }}
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Skip if this release already exists
-        id: existing
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; leaving it unchanged."
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Find and check the live app
-        if: steps.existing.outputs.exists != 'true'
-        run: |
-          url="$(bash scripts/check-live-app.sh)"
-          echo "Live app: $url"
-          echo "LIVE_URL=$url" >> "$GITHUB_ENV"
-
-      - uses: actions/download-artifact@v4
-        if: steps.existing.outputs.exists != 'true'
         with:
-          name: release-files
-
-      - name: Publish the release
-        if: steps.existing.outputs.exists != 'true'
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-release
+      - name: Create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          notes=".github/release-notes/$TAG.md"
-          title=$(head -n 1 "$notes" | sed 's/^# *//')
-          tail -n +2 "$notes" | sed "s#{{APP_URL}}#$LIVE_URL#g" > release-body.md
-          prerelease=()
-          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$TAG" \
-            --verify-tag \
-            --title "$title" \
-            --notes-file release-body.md \
-            --generate-notes \
-            "${prerelease[@]}" \
-            "habit-$TAG-web.zip" "habit-$TAG-web.zip.sha256"
+          gh release create "$TAG" --verify-tag --draft --title "MINK Web $TAG" \
+            --notes-file ".github/release-notes/$TAG.md" "MINK-Web-$TAG.zip" SHA256SUMS

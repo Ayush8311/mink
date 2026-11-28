@@ -29,3 +29,19 @@ android-native/app/build/
 android-native/local.properties
 android-native/keystore.properties
 android-native/.kotlin/
+
+# Local databases and private release material
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-wal
+*.db-shm
+*.p12
+*.p8
+*.mobileprovision
+*.xcarchive/
+*.app/
+release-out/

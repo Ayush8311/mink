@@ -81,7 +81,8 @@ export function sanitizeTaskLists(input) {
     const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, MAX_LIST_NAME_LENGTH) : '';
     if (!name) continue;
     seen.add(raw.id);
-    lists.push({ id: raw.id, name, createdAt: isTimestamp(raw.createdAt) ? raw.createdAt : 0 });
+    const color = typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : null;
+    lists.push({ id: raw.id, name, createdAt: isTimestamp(raw.createdAt) ? raw.createdAt : 0, ...(color ? { color } : {}) });
   }
   return lists;
 }
