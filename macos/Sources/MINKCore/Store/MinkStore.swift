@@ -9,6 +9,7 @@ public struct StoreChange: Sendable, Equatable {
 
 /// Everything the interface shows, read in one go.
 public struct Snapshot: Sendable, Equatable {
+    public var ownerID: String?
     public var habits: [Habit] = []
     public var completions: Completions = [:]
     public var lists: [TaskList] = []
@@ -167,6 +168,7 @@ public actor MinkStore {
 
     public func snapshot() throws -> Snapshot {
         var s = Snapshot()
+        s.ownerID = try meta(Self.metaOwner)
         s.habits = try activeHabits().map(\.domain)
         var completions: Completions = [:]
         for (h, d) in try db.query("SELECT habitId, day FROM completions WHERE done = 1", map: { ($0.text(0), $0.text(1)) }) {
@@ -176,7 +178,15 @@ public actor MinkStore {
         s.lists = try activeLists().map(\.domain)
         let listIds = Set(s.lists.map(\.id))
         // A task whose list is gone shows in no list (web: withValidList).
-        s.tasks = try activeTasks().map { var t = $0.domain; if let l = t.listId, !listIds.contains(l) { t.listId = nil }; return t }
+        let timing = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM settings WHERE key GLOB 'taskTiming_*'") {
+            ($0.text(0), TaskTiming.fromJSON($0.text(1)))
+        })
+        s.tasks = try activeTasks().map {
+            var task = $0.domain
+            if let list = task.listId, !listIds.contains(list) { task.listId = nil }
+            if !timing.isEmpty { task.timing = timing[TaskTiming.key(task.id)] ?? .init() }
+            return task
+        }
         s.settings = try currentSettings()
         let decoder = JSONDecoder()
         for (key, value) in try db.query("SELECT key, value FROM settings WHERE key GLOB 'reminder.*'", map: { ($0.text(0), $0.text(1)) }) {
@@ -191,7 +201,16 @@ public actor MinkStore {
         return AppSettings.from(values)
     }
 
-    public func task(_ id: String) throws -> TaskItem? { try getTask(id).flatMap { $0.deleted ? nil : $0.domain } }
+    public func task(_ id: String) throws -> TaskItem? {
+        guard let row = try getTask(id), !row.deleted else { return nil }
+        return try taskItem(row)
+    }
+
+    private func taskItem(_ row: TaskEntity) throws -> TaskItem {
+        var item = row.domain
+        item.timing = TaskTiming.fromJSON(try getSetting(TaskTiming.key(row.id))?.value)
+        return item
+    }
 
     // MARK: Stamping
 
@@ -368,6 +387,7 @@ public actor MinkStore {
                                               dueTime: clean.dueTime, priority: clean.priority?.rawValue, completedAt: nil, createdAt: clock(),
                                               position: try maxPosition("tasks") + 1, deleted: false, updatedAt: stamp(nil), dirty: true))
             try writeReminders(reminders, id: id, habit: false)
+            try writeTaskTiming(fields.timing, id: id)
             return true
         }
         if added { try touched(.tasks) }
@@ -388,15 +408,17 @@ public actor MinkStore {
         t.name = clean.name; t.notes = clean.notes; t.dueDate = clean.dueDate; t.dueTime = clean.dueTime
         t.priority = clean.priority?.rawValue
         let changed = t != original
-        let reminderChanged = try db.transaction {
+        let metadataChanged = try db.transaction {
             if changed {
                 t.updatedAt = stamp(t.updatedAt)
                 t.dirty = true
                 try Self.writeTask(db, t)
             }
-            return try writeReminders(reminders, id: id, habit: false)
+            let remindersChanged = try writeReminders(reminders, id: id, habit: false)
+            let timingChanged = try writeTaskTiming(fields.timing, id: id)
+            return remindersChanged || timingChanged
         }
-        if changed || reminderChanged { try touched(.tasks) }
+        if changed || metadataChanged { try touched(.tasks) }
     }
 
     public enum TaskScheduleDestination: Sendable {
@@ -520,7 +542,7 @@ public actor MinkStore {
                 case .edit(let fields, let reminders):
                     let clean = TaskRules.normalise(fields)
                     if let list = clean.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
-                    try updateTask(original.id, clean, reminders: reminders)
+                    try updateTask(original.id, fields, reminders: reminders)
                 case .reminders(let configuration): try writeReminders(configuration, id: original.id, habit: false)
                 case .completion(let done): try setTaskCompleted(original.id, done)
                 case .list(let id): try moveTask(original.id, toList: id)
@@ -586,6 +608,9 @@ public actor MinkStore {
                 row.updatedAt = stamp(row.updatedAt)
                 row.dirty = true
                 try Self.writeTask(db, row)
+                if destination.timing != (undo ? change.after.timing : change.before.timing) {
+                    try writeTaskTiming(destination.timing, id: destination.id)
+                }
                 if let reminders = undo ? change.remindersBefore : change.remindersAfter {
                     try writeReminders(reminders, id: destination.id, habit: false)
                 }
@@ -606,7 +631,7 @@ public actor MinkStore {
     @discardableResult
     public func deleteTask(_ id: String) throws -> TaskItem? {
         guard var t = try getTask(id), !t.deleted else { return nil }
-        let before = t.domain
+        let before = try taskItem(t)
         t.deleted = true; t.updatedAt = stamp(t.updatedAt); t.dirty = true
         try Self.writeTask(db, t)
         try touched(.tasks)
@@ -636,7 +661,7 @@ public actor MinkStore {
             batchingTaskChanges = true
             defer { batchingTaskChanges = false }
             return try originals.map { task -> TaskItem in
-                guard var row = try getTask(task.id), row.deleted, row.domain == task else {
+                guard var row = try getTask(task.id), row.deleted, try taskItem(row) == task else {
                     throw TaskChangeError.conflict
                 }
                 if let list = task.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
@@ -668,6 +693,7 @@ public actor MinkStore {
             try Self.writeTask(db, TaskEntity(id: id, listId: listId, name: task.name, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime,
                                               priority: task.priority?.rawValue, completedAt: task.completedAt, createdAt: task.createdAt,
                                               position: task.position, deleted: false, updatedAt: stamp(nil), dirty: true))
+            try writeTaskTiming(task.timing, id: id)
             if let old = try getSetting(ReminderConfiguration.key(task.id, habit: false)) {
                 try Self.writeSetting(db, SettingEntity(key: ReminderConfiguration.key(id, habit: false),
                                                         value: old.value, updatedAt: stamp(nil), dirty: true))
@@ -837,6 +863,20 @@ public actor MinkStore {
     }
 
     // MARK: Settings
+
+    @discardableResult
+    private func writeTaskTiming(_ timing: TaskTiming?, id: String) throws -> Bool {
+        guard let timing else { return false }
+        let clean = TaskTiming(scheduledMinutes: timing.scheduledMinutes, effortMinutes: timing.effortMinutes)
+        let key = TaskTiming.key(id)
+        let current = try getSetting(key)
+        guard TaskTiming.fromJSON(current?.value) != clean else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let value = String(decoding: try encoder.encode(clean), as: UTF8.self)
+        try Self.writeSetting(db, SettingEntity(key: key, value: value, updatedAt: stamp(current?.updatedAt), dirty: true))
+        return true
+    }
 
     private func reminderConfiguration(_ id: String, habit: Bool) throws -> ReminderConfiguration {
         let key = ReminderConfiguration.key(id, habit: habit)

@@ -10,7 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
     case general, appearance, notifications, layout, shortcuts, syncSettings, about
-    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks
+    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks, commandPalette
 
     var id: Self { self }
 
@@ -62,6 +62,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .undo: return "Undo"
         case .redo: return "Redo"
         case .selectTasks: return "Select Tasks"
+        case .commandPalette: return "Command Palette"
         default: return rawValue
         }
     }
@@ -84,12 +85,26 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .quickAdd: key = kVK_ANSI_N
         case .calendarToday: key = kVK_ANSI_T; flags |= shiftKey
         case .syncNow: key = kVK_ANSI_R
+        case .commandPalette: key = kVK_ANSI_K
         case .selectTasks: key = kVK_ANSI_A
         case .undo: key = kVK_ANSI_Z
         case .redo: key = kVK_ANSI_Z; flags |= shiftKey
         case .panelMode: key = kVK_ANSI_E; flags |= shiftKey
         }
         return Shortcut(keyCode: UInt32(key), modifiers: UInt32(flags))
+    }
+}
+
+enum GlobalCommand: String, CaseIterable, Identifiable {
+    case palette, capture
+
+    var id: Self { self }
+    var title: String { self == .palette ? "Open Command Palette" : "Quick Capture Task" }
+
+    var defaultShortcut: Shortcut {
+        let key = self == .palette ? kVK_ANSI_K : kVK_ANSI_T
+        let modifiers = cmdKey | optionKey | controlKey | (Config.isDevelopment ? shiftKey : 0)
+        return Shortcut(keyCode: UInt32(key), modifiers: UInt32(modifiers))
     }
 }
 

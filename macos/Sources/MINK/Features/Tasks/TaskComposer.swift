@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A request to show the Add/Edit Task popup (⌘T, calendar, "Add task" buttons).
 struct ComposerRequest: Identifiable, Equatable {
-    enum Target { case window, panel }
+    enum Target { case window, panel, capture }
     let id = UUID()
     var task: TaskItem?
     var date: String?
@@ -22,6 +22,7 @@ struct TaskComposer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accentTokens) private var accent
     let request: ComposerRequest
+    var captured: (() -> Void)? = nil
     let close: () -> Void
 
     @State private var reminders = ReminderConfiguration()
@@ -35,10 +36,63 @@ struct TaskComposer: View {
     @State private var pickingDate = false
     @State private var error: String?
     @State private var loaded = false
+    @State private var parsed = TaskCapture.Result()
+    @State private var parseInput = false
+    @State private var manual: Set<TaskCapture.Attribute> = []
+    @State private var parsedReminderID = UUID()
+    @State private var effort = ""
+    @State private var duration = ""
+    @State private var showDetails = true
+    @State private var saving = false
+    @State private var interpretAsBlock = false
     @FocusState private var focus: Field?
     enum Field { case name, notes }
 
     private var editing: TaskItem? { request.task }
+
+    private var taskTitle: String { parseInput ? parsed.title : name }
+
+    private var taskDate: String? {
+        if !parseInput || manual.contains(.date) { return date }
+        return parsed.day ?? date ?? (parsed.time != nil && !manual.contains(.time) ? model.today : nil)
+    }
+
+    private var taskTime: String? {
+        guard taskDate != nil else { return nil }
+        if !parseInput || manual.contains(.time) { return time }
+        return parsed.time ?? time
+    }
+
+    private var taskPriority: Priority? {
+        if !parseInput || manual.contains(.priority) { return priority }
+        return parsed.priority ?? priority
+    }
+
+    private var taskListID: String? {
+        parseInput && !manual.contains(.list) && parsed.has(.list) ? parsed.listID : listId
+    }
+
+    private var taskReminders: ReminderConfiguration {
+        if parseInput && !manual.contains(.reminder), let kind = parsed.reminder {
+            return .init(enabled: true, reminders: [Reminder(id: parsedReminderID, kind: kind, epochMillis: parsed.absoluteReminder)])
+        }
+        return reminders
+    }
+
+    private var estimatedMinutes: String {
+        if parseInput && !manual.contains(.estimate), let minutes = parsed.effortMinutes {
+            return interpretAsBlock ? "" : String(minutes)
+        }
+        return effort
+    }
+
+    private var scheduledMinutes: String {
+        if parseInput && !manual.contains(.timeRange) {
+            if let minutes = parsed.scheduledMinutes { return String(minutes) }
+            if interpretAsBlock, let minutes = parsed.effortMinutes { return String(minutes) }
+        }
+        return duration
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -50,32 +104,42 @@ struct TaskComposer: View {
                     section("Priority", optional: true) {
                         HStack(spacing: 8) {
                             ForEach(Priority.allCases) { p in
-                                chip(p.label, selected: priority == p, bg: W.prioritySoft(p), fg: W.priorityInk(p)) {
-                                    priority = priority == p ? nil : p
+                                chip(p.label, selected: taskPriority == p, bg: W.prioritySoft(p), fg: W.priorityInk(p)) {
+                                    priority = taskPriority == p ? nil : p
+                                    manual.insert(.priority)
                                 }
                             }
                         }
                     }
                     section("List") {
                         FlowLayout(spacing: 8) {
-                            chip("General", symbol: "tray", selected: listId == nil) { listId = nil }
+                            chip("General", symbol: "tray", selected: taskListID == nil) { listId = nil; manual.insert(.list) }
                             ForEach(model.lists) { list in
-                                chip(list.displayName, symbol: "circle.fill", selected: listId == list.id, fg: list.color.map(Mink.habit)) {
+                                chip(list.displayName, symbol: "circle.fill", selected: taskListID == list.id, fg: list.color.map(Mink.habit)) {
                                     listId = list.id
+                                    manual.insert(.list)
                                 }
                             }
                         }
                     }
                     section("Due", optional: true) { dueControls }
-                    ReminderEditor(configuration: $reminders, hasTaskTime: date != nil && time != nil)
-                    section("Notes", optional: true) {
-                        TextField("Add details", text: $notes, axis: .vertical)
-                            .lineLimit(2...6).textFieldStyle(.plain).font(.system(size: 14))
-                            .focused($focus, equals: .notes)
-                            .padding(10)
-                            .background(W.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(focus == .notes ? accent.base : W.borderStrong))
-                            .onChange(of: notes) { _, v in if v.count > TaskRules.maxTaskNotes { notes = String(v.prefix(TaskRules.maxTaskNotes)) } }
+                    DisclosureGroup("Timing, Reminders and Notes", isExpanded: $showDetails) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            timingControls
+                            ReminderEditor(configuration: Binding(get: { taskReminders }, set: {
+                                reminders = $0; manual.insert(.reminder)
+                            }), hasTaskTime: taskDate != nil && taskTime != nil)
+                            section("Notes", optional: true) {
+                                TextField("Add details", text: $notes, axis: .vertical)
+                                    .lineLimit(2...6).textFieldStyle(.plain).font(.system(size: 14))
+                                    .focused($focus, equals: .notes)
+                                    .padding(10)
+                                    .background(W.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(focus == .notes ? accent.base : W.borderStrong))
+                                    .onChange(of: notes) { _, v in if v.count > TaskRules.maxTaskNotes { notes = String(v.prefix(TaskRules.maxTaskNotes)) } }
+                            }
+                        }
+                        .padding(.top, 8)
                     }
                 }
                 .padding(20)
@@ -97,7 +161,8 @@ struct TaskComposer: View {
         .frame(minHeight: 420, maxHeight: 640)
         .background(W.surface)
         .onAppear(perform: load)
-
+        .onChange(of: parseInput) { updateParsing() }
+        .onChange(of: model.lists) { if parseInput { updateParsing() } }
     }
 
     // MARK: Parts
@@ -106,10 +171,10 @@ struct TaskComposer: View {
         HStack {
             Button("Cancel", action: close).buttonStyle(PillStyle(kind: .ghost, small: true)).keyboardShortcut(.cancelAction)
             Spacer()
-            Text(editing == nil ? "New Task" : "Edit Task").font(.system(size: 15, weight: .semibold))
+            Text(editing != nil ? "Edit Task" : request.target == .capture ? "Quick Capture" : "New Task").font(.system(size: 15, weight: .semibold))
             Spacer()
             Button(editing == nil ? "Create" : "Save", action: save).buttonStyle(PillStyle(small: true)).keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(saving || taskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
     }
@@ -121,33 +186,91 @@ struct TaskComposer: View {
                 .focused($focus, equals: .name)
                 .onSubmit(save)
                 .onChange(of: name) { _, v in
-                    if v.count > TaskRules.maxTaskName { name = String(v.prefix(TaskRules.maxTaskName)) }
+                    let limit = parseInput ? TaskRules.maxTaskName + 360 : TaskRules.maxTaskName
+                    if v.count > limit { name = String(v.prefix(limit)) }
+                    updateParsing()
                     error = nil
                 }
                 .accessibilityLabel("Task name")
             Rectangle().fill(error != nil ? W.danger : (focus == .name ? accent.base : W.borderStrong)).frame(height: focus == .name ? 2 : 1)
             if let error { Text(error).font(.system(size: 12)).foregroundStyle(W.danger) }
+            if editing == nil && request.duplicate == nil {
+                Toggle("Interpret dates and task attributes", isOn: $parseInput).toggleStyle(.checkbox).font(.caption)
+                if parseInput { interpretation }
+            }
         }
     }
 
+    @ViewBuilder private var interpretation: some View {
+        if !parsed.matches.isEmpty {
+            let text = name as NSString
+            Text("Title: " + parsed.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            FlowLayout(spacing: 5) {
+                ForEach(parsed.matches, id: \.range) { match in
+                    if NSMaxRange(match.range) <= text.length {
+                        let overridden = manual.contains(match.attribute)
+                            || (match.attribute == .timeRange && manual.contains(.time))
+                        Text(text.substring(with: match.range))
+                            .font(.caption).padding(.horizontal, 7).padding(.vertical, 3)
+                            .foregroundStyle(overridden ? .secondary : accent.text)
+                            .background(overridden ? W.fill : accent.soft, in: Capsule())
+                            .accessibilityHint(overridden ? "Replaced by your edits below." : "Applied to this task.")
+                    }
+                }
+            }
+        }
+        ForEach(parsed.issues, id: \.range) { issue in
+            Label(issue.message, systemImage: "exclamationmark.circle")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var timingControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            minutesField("Estimated effort", text: Binding(get: { estimatedMinutes }, set: {
+                effort = $0; manual.insert(.estimate)
+            }))
+            minutesField("Calendar duration", text: Binding(get: { scheduledMinutes }, set: {
+                duration = $0; manual.insert(.timeRange)
+            }))
+            if parseInput && parsed.effortMayBeSchedule && parsed.scheduledMinutes == nil && taskTime != nil {
+                Toggle("Use the parsed duration for the calendar block", isOn: $interpretAsBlock)
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    private func minutesField(_ label: String, text: Binding<String>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField("Minutes", text: text).textFieldStyle(.roundedBorder)
+                .monospacedDigit().frame(width: 80).accessibilityLabel(label + " in minutes")
+        }
+        .font(.caption)
+    }
+
+    private func setDate(_ value: String?) { date = value; manual.insert(.date) }
+    private func setTime(_ value: String?) { time = value; manual.insert(.time) }
+
     @ViewBuilder private var dueControls: some View {
-        if let d = date {
+        if let d = taskDate {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     chip(Dates.formatDueDate(d, today: model.today), symbol: "calendar", selected: pickingDate) { withAnimation(.easeOut(duration: 0.18)) { pickingDate.toggle() } }
-                    if let t = time {
-                        DatePicker("Time", selection: Binding(get: { TaskEditor.time(t) }, set: { time = TaskRules.clock($0) }), displayedComponents: .hourAndMinute)
+                    if let t = taskTime {
+                        DatePicker("Time", selection: Binding(get: { TaskEditor.time(t) }, set: { setTime(TaskRules.clock($0)) }), displayedComponents: .hourAndMinute)
                             .labelsHidden().datePickerStyle(.stepperField)
-                        Button("Remove time") { time = nil }.buttonStyle(PillStyle(kind: .tertiary, small: true))
+                        Button("Remove time") { setTime(nil) }.buttonStyle(PillStyle(kind: .tertiary, small: true))
                     } else {
-                        Button { time = TaskRules.suggestedTime(day: d, today: model.today) } label: { Label("Add time", systemImage: "clock") }
+                        Button { setTime(TaskRules.suggestedTime(day: d, today: model.today)) } label: { Label("Add time", systemImage: "clock") }
                             .buttonStyle(PillStyle(kind: .tertiary, small: true))
                     }
                     Spacer(minLength: 0)
-                    Button("Clear") { date = nil; time = nil; pickingDate = false }.buttonStyle(PillStyle(kind: .ghost, small: true))
+                    Button("Clear") { setDate(nil); setTime(nil); pickingDate = false }.buttonStyle(PillStyle(kind: .ghost, small: true))
                 }
                 if pickingDate {
-                    DatePicker("Date", selection: Binding(get: { Dates.date(d) }, set: { date = Dates.toKey($0) }), displayedComponents: .date)
+                    DatePicker("Date", selection: Binding(get: { Dates.date(d) }, set: { setDate(Dates.toKey($0)) }), displayedComponents: .date)
                         .labelsHidden().datePickerStyle(.graphical).frame(maxWidth: 260)
                         .transition(.opacity)
                 }
@@ -157,14 +280,14 @@ struct TaskComposer: View {
                 quickDate("Today", model.today)
                 quickDate("Tomorrow", Dates.addDays(model.today, 1))
                 quickDate("Next week", Dates.addDays(Dates.weekStart(model.today), 7))
-                Button { date = model.today; pickingDate = true } label: { Label("Pick a date", systemImage: "calendar") }
+                Button { setDate(model.today); pickingDate = true } label: { Label("Pick a date", systemImage: "calendar") }
                     .buttonStyle(PillStyle(kind: .tertiary, small: true))
             }
         }
     }
 
     private func quickDate(_ label: String, _ key: String) -> some View {
-        chip(label, selected: false) { date = key }
+        chip(label, selected: false) { setDate(key) }
     }
 
     private func section<C: View>(_ title: String, optional: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
@@ -200,25 +323,65 @@ struct TaskComposer: View {
     private func load() {
         guard !loaded else { return }
         loaded = true
+        showDetails = request.target != .capture
         reminders = model.reminders(for: editing?.id, habit: false)
         if let t = editing ?? request.duplicate {
             if request.duplicate != nil { reminders = model.reminders(for: t.id, habit: false) }
             name = t.name; notes = t.notes; priority = t.priority; listId = t.listId; date = t.dueDate; time = t.dueTime
+            effort = t.timing.effortMinutes.map(String.init) ?? ""
+            duration = t.timing.scheduledMinutes.map(String.init) ?? ""
         } else {
+            parseInput = model.prefs.parseTaskInput
             name = request.initialName
             date = request.date
             time = request.date != nil ? request.time : nil
             listId = request.listId.flatMap { id in model.lists.contains { $0.id == id } ? id : nil }
         }
+        updateParsing()
         DispatchQueue.main.async { focus = .name }
     }
 
+    private func updateParsing() {
+        parsed = parseInput ? TaskCapture.parse(name, lists: model.lists) : .init()
+    }
+
     private func save() {
-        if let e = TaskRules.validateTaskName(name) { error = e; focus = .name; return }
-        let fields = TaskFields(name: name, notes: notes, dueDate: date, dueTime: date == nil ? nil : time, priority: priority, listId: listId)
-        if reminders.enabled { model.requestNotificationPermission() }
-        if let t = editing { model.updateTask(t.id, fields, reminders: reminders) } else { model.addTask(fields, id: newId, reminders: reminders) }
-        close()
+        guard !saving else { return }
+        if let e = TaskRules.validateTaskName(taskTitle) { error = e; focus = .name; return }
+        let effort = Int(estimatedMinutes)
+        let duration = Int(scheduledMinutes)
+        if (!estimatedMinutes.isEmpty && !(effort.map { (1...1440).contains($0) } ?? false)) ||
+            (!scheduledMinutes.isEmpty && !(duration.map { (1...1440).contains($0) } ?? false)) {
+            error = "Enter timing values between 1 and 1440 minutes."
+            showDetails = true
+            return
+        }
+        if let date = taskDate, let time = taskTime, parseInput, !TaskCapture.isValidLocalTime(day: date, time: time) {
+            error = "That clock time does not occur on the chosen date. Select another time."
+            return
+        }
+        if parseInput && !manual.contains(.reminder), let reminder = parsed.reminder,
+           reminder != .absolute && taskTime == nil {
+            error = "Choose a date and time for the relative reminder."
+            return
+        }
+        var fields = TaskFields(name: taskTitle, notes: notes, dueDate: taskDate, dueTime: taskTime, priority: taskPriority, listId: taskListID)
+        fields.timing = .init(scheduledMinutes: duration, effortMinutes: effort)
+        if taskReminders.enabled { model.requestNotificationPermission() }
+        if let t = editing {
+            model.updateTask(t.id, fields, reminders: taskReminders)
+            close()
+        } else {
+            saving = true
+            model.addTask(fields, id: newId, reminders: taskReminders) { success in
+                saving = false
+                if success {
+                    if let captured { captured() } else { close() }
+                } else {
+                    error = "MINK couldn’t save this task. Your draft is still here."
+                }
+            }
+        }
     }
 }
 

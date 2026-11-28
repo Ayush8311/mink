@@ -221,6 +221,26 @@ import Testing
 }
 
 @Suite struct SyncTests {
+    @Test func taskTimingSurvivesSyncAndNormalTaskWrites() async throws {
+        let server = FakeSupabase()
+        let first = try Device(server: server), second = try Device(server: server)
+        try await first.signIn("a@x.com")
+        try await second.signIn("a@x.com")
+        let id = IDs.new()
+        var fields = TaskFields(name: "Study", dueDate: "2026-12-01", dueTime: "14:00")
+        fields.timing = .init(scheduledMinutes: 120, effortMinutes: 45)
+        try await first.store.addTask(id: id, fields)
+        #expect(await first.engine.sync() == .done)
+        #expect(await second.engine.sync() == .done)
+        #expect(try await second.store.task(id)?.timing == fields.timing)
+
+        try await second.store.updateTask(id, TaskFields(name: "Study SQL", dueDate: "2026-12-01", dueTime: "14:00"))
+        #expect(await second.engine.sync() == .done)
+        #expect(await first.engine.sync() == .done)
+        #expect(try await first.store.task(id)?.name == "Study SQL")
+        #expect(try await first.store.task(id)?.timing == fields.timing)
+    }
+
     @Test func historyRejectsAConcurrentRemoteTaskEdit() async throws {
         let server = FakeSupabase()
         let mac = try Device(server: server), phone = try Device(server: server)

@@ -237,7 +237,7 @@ enum MainMenu {
             .separator(),
             item("Emoji & Symbols", #selector(NSApplication.orderFrontCharacterPalette(_:)), " ", [.command, .control]),
         ]))
-        var view = [ShortcutAction.today, .tasks, .habits, .account, .calendarToday, .panelMode].map(shortcut)
+        var view = [ShortcutAction.commandPalette, .today, .tasks, .habits, .account, .calendarToday, .panelMode].map(shortcut)
         view.append(submenu("Settings Categories", ShortcutAction.allCases.filter { $0.category != nil }.map(shortcut)))
         view.append(.separator())
         view.append(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))

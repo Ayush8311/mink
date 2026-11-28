@@ -12,6 +12,9 @@ final class Shell {
     let accent = AccentWatcher()
     @ObservationIgnored private(set) var panel: PanelController!
     @ObservationIgnored private var hotKey: HotKey!
+    @ObservationIgnored private var commandWindows: CommandWindows!
+    @ObservationIgnored private var globalHotKeys: [GlobalCommand: HotKey] = [:]
+    private(set) var globalShortcutErrors: [GlobalCommand: String] = [:]
     @ObservationIgnored private var statusItem: StatusItemController!
     @ObservationIgnored private(set) var window: MainWindowController!
     private(set) var shortcutError: String?
@@ -25,21 +28,30 @@ final class Shell {
         panel.shell = self
         window = MainWindowController(model: model)
         window.shell = self
+        commandWindows = CommandWindows(shell: self)
+        globalHotKeys = [
+            .palette: HotKey(identifier: 2) { [weak self] in self?.commandWindows.openPalette() },
+            .capture: HotKey(identifier: 3) { [weak self] in self?.openCapture() },
+        ]
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
         statusItem = StatusItemController(toggle: { [weak self] in self?.panel.toggle() },
                                           open: { [weak self] page in self?.panel.show(page: page) },
-                                          openWindow: { [weak self] in self?.showWindow() })
+                                          openWindow: { [weak self] in self?.showWindow() },
+                                          capture: { [weak self] in self?.openCapture() },
+                                          palette: { [weak self] in self?.commandWindows.openPalette() })
     }
 
     func start() {
         applyShortcut()
-        statusItem.setVisible(!Config.isDevelopment && model.prefs.showInMenuBar)
+        applyGlobalCommands()
+        statusItem.setVisible(model.prefs.showInMenuBar)
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
             guard let self, !self.recordingShortcut else { return event }
             if event.type == .rightMouseDown {
                 TaskSelectionRegion.contextualSelection(event, model: self.model)
                 return event
             }
+            if self.commandWindows.handle(event) { return nil }
             if event.keyCode == UInt16(kVK_Escape), let window = event.window,
                window.sheetParent == nil, window.attachedSheet == nil,
                !(window.firstResponder is NSText), !self.model.selectedTaskIDs.isEmpty {
@@ -106,11 +118,17 @@ final class Shell {
             return
         }
         model.prefs.addTaskShortcut = true
+        model.prefs.globalShortcuts = [:]
+        model.prefs.disabledGlobalShortcuts = []
+        applyGlobalCommands()
         window.refreshMenu()
     }
 
     private func shortcutConflict(_ shortcut: Shortcut, except action: ShortcutAction?) -> String? {
         if shortcut.isReserved && shortcut != action?.defaultShortcut { return "This combination is reserved by macOS or MINK's standard menus." }
+        if let command = GlobalCommand.allCases.first(where: { model.prefs.binding(for: $0) == shortcut }) {
+            return "Already assigned to " + command.title + "."
+        }
         if action != nil && shortcut == model.prefs.shortcut { return "Already assigned to the global panel shortcut." }
         if let other = ShortcutAction.allCases.first(where: { $0 != action && model.prefs.binding(for: $0) == shortcut }) {
             return "Already assigned to " + other.title + "."
@@ -121,6 +139,10 @@ final class Shell {
     @discardableResult
     func runShortcut(_ action: ShortcutAction, in source: NSWindow?) -> Bool {
         guard let source, source.sheetParent == nil, source.attachedSheet == nil else { return false }
+        if action == .commandPalette {
+            commandWindows.openPalette()
+            return true
+        }
         let inPanel = source is MinkPanel
         let target: ComposerRequest.Target = inPanel ? .panel : .window
         let page = inPanel ? model.page : window.state.page
@@ -150,7 +172,7 @@ final class Shell {
         case .selectTasks:
             guard !(source.firstResponder is NSText) else { return false }
             return model.selectAllInActiveTaskScope()
-        case .newTask where model.settings.sections.showsTasks: model.composeNew(target, page: page)
+        case .newTask where model.settings.sections.showsTasks: openCapture(target: target)
         case .quickAdd where model.settings.sections.showsTasks:
             if page == .today && inPanel { model.focusQuickAdd += 1 }
             else { model.composeNew(target, page: page) }
@@ -186,14 +208,91 @@ final class Shell {
     func resetShortcut() { setShortcut(.defaultToggle) }
 
     /// While recording, the global shortcut is released so pressing it can be captured.
-    func beginRecording() { recordingShortcut = true; hotKey.unregister() }
-    func endRecording() { recordingShortcut = false; applyShortcut() }
+    func beginRecording() {
+        recordingShortcut = true
+        hotKey.unregister()
+        globalHotKeys.values.forEach { $0.unregister() }
+    }
+    func endRecording() {
+        recordingShortcut = false
+        applyShortcut()
+        applyGlobalCommands()
+    }
+
+    private func applyGlobalCommands() {
+        for command in GlobalCommand.allCases {
+            guard let hotKey = globalHotKeys[command] else { continue }
+            if let binding = model.prefs.binding(for: command) {
+                globalShortcutErrors[command] = hotKey.register(binding)?.message
+            } else {
+                hotKey.unregister()
+                globalShortcutErrors[command] = nil
+            }
+        }
+    }
+
+    func setGlobalCommand(_ command: GlobalCommand, shortcut: Shortcut) -> String? {
+        if shortcut.isReserved { return "This shortcut is reserved by macOS or MINK." }
+        if shortcut == model.prefs.shortcut { return "Already assigned to the global panel shortcut." }
+        if let other = GlobalCommand.allCases.first(where: { $0 != command && model.prefs.binding(for: $0) == shortcut }) {
+            return "Already assigned to " + other.title + "."
+        }
+        if let local = ShortcutAction.allCases.first(where: { model.prefs.binding(for: $0) == shortcut }) {
+            return "Already assigned to " + local.title + "."
+        }
+        guard let hotKey = globalHotKeys[command] else { return "Global shortcuts are unavailable." }
+        let previous = model.prefs.binding(for: command)
+        if let error = hotKey.register(shortcut) {
+            if let previous { _ = hotKey.register(previous) }
+            return error.message
+        }
+        model.prefs.globalShortcuts[command.rawValue] = shortcut
+        model.prefs.disabledGlobalShortcuts.remove(command.rawValue)
+        globalShortcutErrors[command] = nil
+        return nil
+    }
+
+    func clearGlobalCommand(_ command: GlobalCommand) {
+        model.prefs.disabledGlobalShortcuts.insert(command.rawValue)
+        globalHotKeys[command]?.unregister()
+        globalShortcutErrors[command] = nil
+    }
+
+    func openCapture(target: ComposerRequest.Target? = nil) {
+        guard model.settings.sections.showsTasks, model.searchHasCurrentAccountData else { NSSound.beep(); return }
+        guard let target, (target == .panel && panel.isShown) || (target == .window && window.isVisible) else {
+            commandWindows.openCapture(date: nil, listID: nil)
+            return
+        }
+        let page = target == .panel ? model.page : window.state.page
+        let context = model.taskCreationContext(target, page: page)
+        commandWindows.openCapture(date: context.date, listID: context.listID)
+    }
+
+    func navigateFromPalette(to page: Page, target: ComposerRequest.Target) {
+        if target == .panel { panel.show(page: page) }
+        else { showWindow(page: page) }
+    }
+
+    func openCalendar(target: ComposerRequest.Target, mode: WindowCalendarPage.CalMode? = nil, date: String? = nil) {
+        guard model.settings.sections.showsTasks else { return }
+        if let mode { model.prefs.d.set(mode.rawValue, forKey: "calendarMode") }
+        if let date { model.calendarDay = date }
+        navigateFromPalette(to: .tasks, target: target)
+        if target == .panel { model.setPanelMode(.expanded, for: .tasks) }
+        else { setCalendarVisible(true, target: .window) }
+    }
+
+    func openHabitFromPalette(_ id: String, target: ComposerRequest.Target) {
+        navigateFromPalette(to: .habits, target: target)
+        model.habitDetailRequest = .init(id: id, target: target)
+    }
 
     // MARK: Menu bar, appearance, login
 
     func setMenuBar(_ on: Bool) {
         model.prefs.showInMenuBar = on
-        statusItem.setVisible(!Config.isDevelopment && on)
+        statusItem.setVisible(on)
     }
 
     func setAppearance(_ a: Appearance) {
@@ -228,6 +327,8 @@ final class Shell {
         guard url.scheme?.lowercased() == Config.urlScheme else { return }
         switch url.host?.lowercased() {
         case "toggle": panel.toggle()
+        case "palette": commandWindows.openPalette()
+        case "capture": openCapture()
         case "new-task":
             // Same popup as ⌘T: over the window when it's open, else over the panel.
             if window.isVisible { model.composeNew(.window, page: window.state.page) } else { panel.show(); model.composeNew(.panel, page: model.page) }

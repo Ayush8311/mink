@@ -8,11 +8,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let toggle: () -> Void
     private let open: (Page) -> Void
     private let openWindow: () -> Void
+    private let capture: () -> Void
+    private let palette: () -> Void
 
-    init(toggle: @escaping () -> Void, open: @escaping (Page) -> Void, openWindow: @escaping () -> Void) {
+    init(toggle: @escaping () -> Void, open: @escaping (Page) -> Void, openWindow: @escaping () -> Void,
+         capture: @escaping () -> Void, palette: @escaping () -> Void) {
         self.toggle = toggle
         self.open = open
         self.openWindow = openWindow
+        self.capture = capture
+        self.palette = palette
     }
 
     func setVisible(_ visible: Bool) {
@@ -22,7 +27,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             i.button?.target = self
             i.button?.action = #selector(clicked(_:))
             i.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            i.button?.toolTip = "MINK"
+            i.button?.toolTip = Config.isDevelopment ? "MINK Dev" : "MINK"
             item = i
         } else if !visible, let i = item {
             NSStatusBar.system.removeStatusItem(i)
@@ -42,6 +47,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func showMenu() {
         let menu = NSMenu()
+        menu.addItem(withTitle: "Quick Capture Task…", action: #selector(openCapture), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Command Palette…", action: #selector(openPalette), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: Page.today.title, action: #selector(openToday), keyEquivalent: "").target = self
         menu.addItem(withTitle: Page.tasks.title, action: #selector(openTasks), keyEquivalent: "").target = self
         menu.addItem(withTitle: Page.habits.title, action: #selector(openHabits), keyEquivalent: "").target = self
@@ -56,6 +64,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         item?.menu = nil
     }
 
+    @objc private func openCapture() { capture() }
+    @objc private func openPalette() { palette() }
     @objc private func openToday() { open(.today) }
     @objc private func openMainWindow() { openWindow() }
     @objc private func openTasks() { open(.tasks) }

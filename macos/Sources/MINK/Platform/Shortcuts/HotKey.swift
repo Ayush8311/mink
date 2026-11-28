@@ -95,10 +95,12 @@ final class HotKey {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private let action: () -> Void
+    private let identifier: UInt32
     private static let signature: OSType = 0x4D494E4B // 'MINK'
 
-    init(action: @escaping () -> Void) {
+    init(identifier: UInt32 = 1, action: @escaping () -> Void) {
         self.action = action
+        self.identifier = identifier
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let me = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
@@ -106,8 +108,11 @@ final class HotKey {
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             guard id.signature == HotKey.signature, let userData else { return OSStatus(eventNotHandledErr) }
             let hotKey = Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated { hotKey.action() }
-            return noErr
+            return MainActor.assumeIsolated {
+                guard id.id == hotKey.identifier else { return OSStatus(eventNotHandledErr) }
+                hotKey.action()
+                return noErr
+            }
         }, 1, &spec, me, &handler)
     }
 
@@ -115,7 +120,7 @@ final class HotKey {
     func register(_ s: Shortcut) -> RegistrationError? {
         unregister()
         var r: EventHotKeyRef?
-        let status = RegisterEventHotKey(s.keyCode, s.modifiers, EventHotKeyID(signature: Self.signature, id: 1), GetApplicationEventTarget(), 0, &r)
+        let status = RegisterEventHotKey(s.keyCode, s.modifiers, EventHotKeyID(signature: Self.signature, id: identifier), GetApplicationEventTarget(), 0, &r)
         if status == noErr { ref = r; return nil }
         return status == OSStatus(eventHotKeyExistsErr) ? .taken : .failed(status)
     }

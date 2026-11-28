@@ -34,3 +34,13 @@
 - All 74 tests in 10 suites passed. New coverage verifies list-cascade replay and rejection of a conflicting edit received from a second fake-sync device. The Dev release bundle built and passed strict signature verification.
 - Remaining acceptance gaps: interactive keyboard and drag verification, mixed-group timed placement previews, and stable synced restoration for list and habit lifetime operations. Group timed drops with mixed schedules are rejected safely. Retest native controls in the signed Dev bundle when the graphical session is available.
 - Next milestone after this checkpoint: 3B. Start with a local parser and ranked search tests, then wire the floating command palette and capture composer into Shell and the shortcut registry.
+
+## 3B quick capture checkpoint
+
+- Added deterministic local parsing with UTF-16 recognition ranges. Invalid or ambiguous text stays in the original draft. Parsed dates, lists, priority, reminders, calendar duration and estimated effort feed editable composer controls. Manual edits take precedence.
+- Added independent task timing metadata stored through the existing account-scoped per-key settings transport. Its keys fit the existing server constraint. Older task writes preserve the metadata. No hosted schema change is required.
+- The floating command palette and capture windows are wired to Shell and the Carbon shortcut registry. Task, habit, navigation, settings and calendar commands are included. Focus actions and Apple Calendar event search depend on later milestones.
+- Automated checks passed: 81 Swift tests in 12 suites, 113 web tests, the web build and distribution verification, and 58 Android debug unit tests, lint and assembly. The Swift suite covers result rankings and timing synchronization with an older-style task write. The signed MINK Dev release bundle built after restarting a compile invalidated by an in-flight source edit.
+- Shortcut mapping: Command-K opens the local palette. Command-T opens contextual capture. Global defaults are Control-Option-Command-K and Control-Option-Command-T, with Shift added in MINK Dev to avoid competing with the stable profile. Both global bindings can be recorded, cleared or reset in Settings. They work while the app is running.
+- Desktop verification pending: in MINK Dev test Command-K, Up/Down, Return, Escape, Command-T with a selected calendar date, and the global bindings from another app with both MINK interfaces closed. Confirm focus returns on dismissal. Try `Study SQL tomorrow at 6pm !high` and change the date manually before saving. Verify registration errors by assigning an occupied binding.
+- Next: begin 3C with parent-scoped checklist persistence and opt-in EventKit integration.

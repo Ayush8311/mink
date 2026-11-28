@@ -84,8 +84,17 @@ final class Preferences {
     var swipeNavigation: Bool { didSet { d.set(swipeNavigation, forKey: "swipeNavigation") } }
     var edgeGesture: Bool { didSet { d.set(edgeGesture, forKey: "edgeGesture") } }
     /// ⌘T opens the Add Task popup (inside MINK only).
+    var parseTaskInput: Bool { didSet { d.set(parseTaskInput, forKey: "parseTaskInput") } }
     var addTaskShortcut: Bool { didSet { d.set(addTaskShortcut, forKey: "addTaskShortcut") } }
     var lastPage: Page { didSet { d.set(lastPage.rawValue, forKey: "lastPage") } }
+
+    var globalShortcuts: [String: Shortcut] { didSet { d.set(try? JSONEncoder().encode(globalShortcuts), forKey: "globalCommands") } }
+    var disabledGlobalShortcuts: Set<String> { didSet { d.set(Array(disabledGlobalShortcuts), forKey: "disabledGlobalCommands") } }
+
+    func binding(for command: GlobalCommand) -> Shortcut? {
+        if disabledGlobalShortcuts.contains(command.rawValue) { return nil }
+        return globalShortcuts[command.rawValue] ?? command.defaultShortcut
+    }
 
     var customShortcuts: [String: Shortcut] { didSet { d.set(try? JSONEncoder().encode(customShortcuts), forKey: "localShortcuts") } }
     var disabledShortcuts: Set<String> { didSet { d.set(Array(disabledShortcuts), forKey: "disabledLocalShortcuts") } }
@@ -113,6 +122,8 @@ final class Preferences {
     var taskSummary: Bool { didSet { d.set(taskSummary, forKey: "taskSummary") } }
 
     init() {
+        globalShortcuts = d.data(forKey: "globalCommands").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
+        disabledGlobalShortcuts = Set(d.stringArray(forKey: "disabledGlobalCommands") ?? [])
         customShortcuts = d.data(forKey: "localShortcuts").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
         disabledShortcuts = Set(d.stringArray(forKey: "disabledLocalShortcuts") ?? [])
         glassIntensity = min(1, max(0, d.object(forKey: "glassIntensity") as? Double ?? 0.4))
@@ -125,9 +136,10 @@ final class Preferences {
         appearance = Appearance(rawValue: d.string(forKey: "appearance") ?? "") ?? .system
         shortcutEnabled = !Config.isDevelopment && (d.object(forKey: "shortcutEnabled") as? Bool ?? true)
         shortcut = (d.data(forKey: "shortcut")).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .defaultToggle
-        showInMenuBar = !Config.isDevelopment && (d.object(forKey: "showInMenuBar") as? Bool ?? false)
+        showInMenuBar = d.object(forKey: "showInMenuBar") as? Bool ?? false
         swipeNavigation = d.object(forKey: "swipeNavigation") as? Bool ?? true
         edgeGesture = d.object(forKey: "edgeGesture") as? Bool ?? false
+        parseTaskInput = d.object(forKey: "parseTaskInput") as? Bool ?? true
         addTaskShortcut = d.object(forKey: "addTaskShortcut") as? Bool ?? true
         lastPage = Page.destination(d.string(forKey: "lastPage") ?? "") ?? .today
         if !Config.isPreview, d.object(forKey: "panelMode.tasks") == nil, d.object(forKey: "calendarVisible") != nil {

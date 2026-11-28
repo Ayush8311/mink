@@ -53,6 +53,12 @@ struct WindowHabitsPage: View {
                 .environment(model)
         }
         .onChange(of: model.today) { old, new in if cursor == old { model.habitWindowCursor = new } }
+        .onChange(of: model.habitDetailRequest, initial: true) { _, request in
+            if let request, request.target == .window {
+                model.habitDetailRequest = nil
+                form = .edit(request.id)
+            }
+        }
         .onChange(of: model.newHabitTarget, initial: true) { _, target in
             if target == .window {
                 model.newHabitTarget = nil
@@ -597,6 +603,12 @@ struct PanelHabitsPage: View {
         }
         .padding(12)
         .sheet(item: $form) { HabitFormSheet(target: $0, monthKey: cursor) { form = nil }.environment(model) }
+        .onChange(of: model.habitDetailRequest, initial: true) { _, request in
+            if let request, request.target == .panel {
+                model.habitDetailRequest = nil
+                form = .edit(request.id)
+            }
+        }
         .onChange(of: model.newHabitTarget, initial: true) { _, target in
             if target == .panel { model.newHabitTarget = nil; form = .new }
         }

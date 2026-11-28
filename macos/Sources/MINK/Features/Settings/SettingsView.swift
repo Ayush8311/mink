@@ -68,6 +68,7 @@ struct SettingsView: View {
     }
 
     private func detail(width: CGFloat) -> some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 switch category {
@@ -85,7 +86,7 @@ struct SettingsView: View {
                             shell.panel.refreshMaterial()
                         }), in: 0...1) {
                             Text("Panel glass")
-                        }
+                        }.id("glass")
                         Text(prefs.glassIntensity, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit().foregroundStyle(.secondary)
                     }
@@ -105,6 +106,19 @@ struct SettingsView: View {
                         if let error = shell.shortcutError { Text(error).font(.caption).foregroundStyle(Mink.danger) }
                         note("The global shortcut works from other apps. Escape closes the panel.")
                         Button("Restore All Defaults") { shell.restoreAllShortcuts() }
+                    }
+                    group("Global Commands") {
+                        ForEach(GlobalCommand.allCases) { command in
+                            HStack {
+                                Text(command.title)
+                                Spacer()
+                                ShortcutRecorder(global: command)
+                            }
+                            if let error = shell.globalShortcutErrors[command] {
+                                Text(error).font(.caption).foregroundStyle(Mink.danger)
+                            }
+                        }
+                        note("These bindings work while MINK is running, including when its windows are closed.")
                     }
                     ForEach(["Application", "Navigation", "Tasks", "Calendar", "Habits", "Settings"], id: \.self) { title in
                         group(title) {
@@ -128,7 +142,6 @@ struct SettingsView: View {
                         LabeledContent("Quit MINK", value: "⌘Q")
                     }
                     group("Editing") {
-                        LabeledContent("Redo", value: "⇧⌘Z")
                         LabeledContent("Cut, copy, paste", value: "⌘X / ⌘C / ⌘V")
                         LabeledContent("Select all", value: "⌘A")
                         LabeledContent("Emoji & symbols", value: "⌃⌘Space")
@@ -140,6 +153,10 @@ struct SettingsView: View {
                         note("Click the icon to open MINK; right-click for Today, Tasks, Settings and Quit.")
                     }
 
+                    group("Quick Capture") {
+                        @Bindable var local = prefs
+                        SettingToggle("Interpret dates and task attributes in new tasks", isOn: $local.parseTaskInput)
+                    }
                     group("Navigation") {
                         SettingToggle("Swipe up or down to change pages", isOn: Binding(get: { prefs.swipeNavigation }, set: { prefs.swipeNavigation = $0 }))
                         note("Two fingers on the trackpad. Lists scroll first; the page changes once you reach their end.")
@@ -206,6 +223,13 @@ struct SettingsView: View {
             .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 24)
             .frame(width: width, alignment: .leading)
         }
+        .onChange(of: model.settingsAnchor, initial: true) {
+            if let anchor = model.settingsAnchor {
+                proxy.scrollTo(anchor, anchor: .top)
+                model.settingsAnchor = nil
+            }
+        }
+        }
         .frame(width: width)
         .toggleStyle(.switch)
         .controlSize(.small)
@@ -229,11 +253,13 @@ struct ShortcutRecorder: View {
     @Environment(Preferences.self) private var prefs
     @Environment(Shell.self) private var shell
     var action: ShortcutAction? = nil
+    var global: GlobalCommand? = nil
     @State private var monitor: Any?
     @State private var hint: String?
     @State private var conflict: String?
 
     private var current: Shortcut? {
+        if let global { return prefs.binding(for: global) }
         if let action { return prefs.binding(for: action) }
         return prefs.shortcut
     }
@@ -252,7 +278,13 @@ struct ShortcutRecorder: View {
             .tint(monitor != nil ? .accentColor : nil)
             .accessibilityLabel(monitor != nil ? "Recording shortcut. Press the new keys, or Escape to cancel."
                                                         : "Shortcut \(current?.accessibleDescription ?? "unassigned"). Click to change.")
-            if let action {
+            if let global {
+                Menu {
+                    Button("Clear") { shell.clearGlobalCommand(global); conflict = nil }
+                    Button("Restore Default") { conflict = shell.setGlobalCommand(global, shortcut: global.defaultShortcut) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).accessibilityLabel("Manage " + global.title + " shortcut")
+            } else if let action {
                 Menu {
                     Button("Clear") { shell.clearLocalShortcut(action); conflict = nil }
                     Button("Restore Default") { conflict = shell.restoreLocalShortcut(action) }
@@ -274,7 +306,9 @@ struct ShortcutRecorder: View {
             if event.keyCode == 53 { stop(); return nil } // Esc
             if let s = Shortcut(event: event) {
                 stop()
-                if let action { conflict = shell.setLocalShortcut(s, action: action) } else { shell.setShortcut(s) }
+                if let global { conflict = shell.setGlobalCommand(global, shortcut: s) }
+                else if let action { conflict = shell.setLocalShortcut(s, action: action) }
+                else { shell.setShortcut(s) }
             } else {
                 NSSound.beep()
             }

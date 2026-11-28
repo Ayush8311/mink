@@ -73,6 +73,15 @@ final class AppModel {
 
     // Account and sync
     private(set) var auth: AuthState = .signedOut
+    private var snapshotOwner: String?
+    private(set) var signingOut = false
+    var searchHasCurrentAccountData: Bool {
+        guard loaded, !signingOut else { return false }
+        switch auth {
+        case .signedIn(let id, _), .expired(let id, _): return snapshotOwner == id
+        case .signedOut: return snapshotOwner == nil
+        }
+    }
     private(set) var sync = SyncStatus(.signedOut)
     private(set) var pending = 0
     var syncAvailable: Bool { api.isConfigured }
@@ -94,7 +103,13 @@ final class AppModel {
     /// Where a quick-add should put focus (bumped to focus the field).
     var focusQuickAdd = 0
     var settingsCategory: SettingsCategory = .general
+    var settingsAnchor: String?
     var newHabitTarget: ComposerRequest.Target?
+    struct HabitDetailRequest: Equatable {
+        var id: String
+        var target: ComposerRequest.Target
+    }
+    var habitDetailRequest: HabitDetailRequest?
     private(set) var constrainedPanel = false
     private var panelModes: [String: String] = [:]
     var panelMode: PanelMode { panelMode(for: page) }
@@ -154,8 +169,13 @@ final class AppModel {
     var calendarDay: String?
 
     func composeNew(_ target: ComposerRequest.Target, page: Page) {
+        let context = taskCreationContext(target, page: page)
+        compose(target, date: context.date, listId: context.listID)
+    }
+
+    func taskCreationContext(_ target: ComposerRequest.Target, page: Page) -> (date: String?, listID: String?) {
         let day = page == .today ? today : (page == .tasks && calendarVisible(in: target) ? calendarDay ?? today : nil)
-        compose(target, date: day, listId: page == .tasks ? openListId.flatMap { $0.isEmpty ? nil : $0 } : nil)
+        return (day, page == .tasks ? openListId.flatMap { $0.isEmpty ? nil : $0 } : nil)
     }
 
     /// The Add/Edit Task popup currently shown (⌘T, calendar, Add buttons).
@@ -378,6 +398,7 @@ final class AppModel {
 
     func reload() async {
         guard let store, let snap = try? await store.snapshot() else { return }
+        snapshotOwner = snap.ownerID
         let remindersChanged = !loaded || snap.tasks != tasks || snap.habits != habits ||
             snap.completions != completions || snap.reminderConfigurations != reminderConfigurations
         // Assign only what changed, so views that read other parts don't re-render.
@@ -435,6 +456,8 @@ final class AppModel {
 
     /// The cloud keeps the data; this Mac's copy is removed. Pending changes go up first when possible.
     func signOut() async {
+        signingOut = true
+        defer { signingOut = false }
         clearTaskHistory()
         if let engine { await engine.sync() }
         await authManager.signOut()
@@ -454,11 +477,20 @@ final class AppModel {
         }
     }
 
-    func addTask(_ fields: TaskFields, id: String = IDs.new(), reminders: ReminderConfiguration? = nil) {
+    func addTask(_ fields: TaskFields, id: String = IDs.new(), reminders: ReminderConfiguration? = nil,
+                 completion: (@MainActor (Bool) -> Void)? = nil) {
+        guard store != nil else { completion?(false); return }
         enqueueTaskHistory { [weak self] store, generation in
-            guard let item = try await store.createTaskForHistory(id: id, fields, reminders: reminders),
-                  let self, self.taskHistoryGeneration == generation else { return }
-            self.registerTaskLifetime([item], deleted: false, title: "Created task", symbol: "plus.circle")
+            do {
+                let item = try await store.createTaskForHistory(id: id, fields, reminders: reminders)
+                guard let self, self.taskHistoryGeneration == generation else { return }
+                guard let item else { completion?(false); return }
+                self.registerTaskLifetime([item], deleted: false, title: "Created task", symbol: "plus.circle")
+                completion?(true)
+            } catch {
+                completion?(false)
+                throw error
+            }
         }
     }
     func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) {
@@ -578,6 +610,7 @@ final class AppModel {
 
     private func clearTaskHistory() {
         bulkTaskRequest = nil
+        habitDetailRequest = nil
         clearTaskSelection()
         taskHistoryGeneration += 1
         taskUndoHistory.removeAll()
