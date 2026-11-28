@@ -65,3 +65,13 @@
 - All 93 Swift tests in 15 suites passed, including restart, overlap, idempotent sync and screen geometry. The signed Dev release bundle built. All 113 web tests and the Android unit/lint/debug assembly workflow passed.
 - Native checks pending. In Dev, start a one-minute Pomodoro, close both MINK surfaces and check the menu and mini timer. Pause, sleep/wake with both sleep options, then restart after expiry and confirm one saved session and a manual break. Verify both edges, pinning versus outside clicks, dwell from two displays, display disconnection, Spaces and Reduce Motion.
 - Next: 3E habit exceptions, heatmap and Today modules.
+
+## 3E habits and Today checkpoint
+
+- Skip and pause periods are stored separately from check-ins. Pause begins on the selected habit’s current civil day and ends at the start of its resume date. Both exception states are neutral in rates and streaks. Historical check-ins take precedence, and unavailable days never enter the denominator.
+- Habit cells, Today, the habit editor and the palette expose occurrence actions. The yearly heatmap reads the shared statistics, supports leap years and rolling 365 days, and offers per-habit filters, daily details and a jump back to tracking.
+- Today uses independent Compact, Expanded and full-window layouts. All eight default modules are enabled and Daily Timeline is hidden. Layouts can be reordered with dragging or keyboard-accessible controls. Up to three priorities are stored per civil date and synchronized through existing settings. Reset applies only to the selected layout.
+- Android and web reminder scheduling now honor synced exceptions. Web storage retains the approved Phase 3 sidecars. The macOS-specific feature interfaces stay on macOS.
+- All 98 Swift tests in 16 suites passed, including neutral streaks, year boundaries, leap years, reminder cancellation, priority limits and fake sync. The signed Dev release bundle built. All 115 web tests, web package verification and the Android unit/lint/debug assembly workflow passed.
+- Native visual checks remain pending. In Dev, skip a disposable habit with a note, pause it through tomorrow, inspect the heatmap and verify Undo. In Today, reorder and hide modules in Compact, switch to Expanded to check independence, set and reorder three priorities, and confirm a fourth cannot be saved.
+- Next: 3F Settings navigation/search, native notification actions and snooze, onboarding and final regression verification.

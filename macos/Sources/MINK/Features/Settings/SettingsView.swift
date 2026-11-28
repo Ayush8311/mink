@@ -193,6 +193,17 @@ struct SettingsView: View {
                         note("New reminders use the scheduled time. Reminder preferences sync with your account. macOS notification permission applies to this Mac.")
                     }
 
+                case .todayDashboard:
+                    group("Today Dashboard") { DashboardSettings() }
+                case .habitPreferences:
+                    group("Habit Tracking") {
+                        @Bindable var local = prefs
+                        SettingToggle("Habit summary", isOn: $local.habitSummary)
+                        SettingToggle("Yearly heatmap", isOn: $local.showHabitHeatmap)
+                        Picker("Default heatmap period", selection: $local.habitHeatmapPeriod) {
+                            ForEach(HabitHeatmap.Period.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    }
                 case .panelWindow:
                     group("Panel & Window") { PanelSettingsView() }
                 case .menuBar:
@@ -204,8 +215,6 @@ struct SettingsView: View {
                 case .layout:
                     group("Layout") {
                         @Bindable var local = prefs
-                        SettingToggle("Today summary", isOn: $local.todaySummary)
-                        SettingToggle("Habits summary", isOn: $local.habitSummary)
                         SettingToggle("Tasks & Calendar summary", isOn: $local.taskSummary)
                     }
 

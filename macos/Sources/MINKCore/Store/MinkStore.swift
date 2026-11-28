@@ -15,6 +15,8 @@ public struct Snapshot: Sendable, Equatable {
     public var lists: [TaskList] = []
     public var tasks: [TaskItem] = []
     public var settings: AppSettings = AppSettings()
+    public var priorityDay: String?
+    public var todayPriorities: [String] = []
     public var focusSessions: [FocusSession] = []
     public var reminderConfigurations: [String: ReminderConfiguration] = [:]
     public init() {}
@@ -170,7 +172,14 @@ public actor MinkStore {
     public func snapshot() throws -> Snapshot {
         var s = Snapshot()
         s.ownerID = try meta(Self.metaOwner)
-        s.habits = try activeHabits().map(\.domain)
+        let exceptions = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM settings WHERE key GLOB 'habitExceptions_*'") {
+            ($0.text(0), $0.text(1))
+        })
+        s.habits = try activeHabits().map { row in
+            var habit = row.domain
+            if !exceptions.isEmpty { habit.exceptions = HabitExceptions.decode(exceptions[HabitExceptions.key(row.id)]) }
+            return habit
+        }
         var completions: Completions = [:]
         for (h, d) in try db.query("SELECT habitId, day FROM completions WHERE done = 1", map: { ($0.text(0), $0.text(1)) }) {
             completions[h, default: []].insert(d)
@@ -197,6 +206,8 @@ public actor MinkStore {
         for (key, value) in try db.query("SELECT key, value FROM settings WHERE key GLOB 'reminder.*'", map: { ($0.text(0), $0.text(1)) }) {
             s.reminderConfigurations[key] = try? decoder.decode(ReminderConfiguration.self, from: Data(value.utf8))
         }
+        s.priorityDay = today()
+        if let day = s.priorityDay { s.todayPriorities = try dailyPriorities(day) }
         s.focusSessions = try db.query("SELECT value FROM settings WHERE key GLOB 'focusSession_*'") {
             try? decoder.decode(FocusSession.self, from: Data($0.text(0).utf8))
         }.compactMap { $0 }.sorted { ($0.ended, $0.id) > ($1.ended, $1.id) }
@@ -352,6 +363,7 @@ public actor MinkStore {
     /// Sets one habit's check-in on one day. Future days can't be checked off.
     public func setCompletion(_ habitId: String, day: String, done: Bool) throws {
         guard day <= today(), let h = try getHabit(habitId), !h.deleted else { return }
+        if done, try habitExceptions(habitId).isNeutral(day) { return }
         let current = try getCompletion(habitId, day)
         guard (current?.done ?? false) != done else { return }
         try Self.writeCompletion(db, CompletionEntity(habitId: habitId, day: day, done: done, updatedAt: stamp(current?.updatedAt), dirty: true))
@@ -361,6 +373,7 @@ public actor MinkStore {
     /// Returns the prior state for a reversible check-in.
     public func changeCompletion(_ habitId: String, day: String, done: Bool) throws -> Bool? {
         guard Dates.isDateKey(day), day <= today(), let habit = try getHabit(habitId), !habit.deleted else { return nil }
+        if done, try habitExceptions(habitId).isNeutral(day) { return nil }
         let previous = try getCompletion(habitId, day)?.done ?? false
         guard previous != done else { return nil }
         try setCompletion(habitId, day: day, done: done)
@@ -378,6 +391,74 @@ public actor MinkStore {
     public func toggleCompletion(_ habitId: String, day: String) throws {
         let done = try getCompletion(habitId, day)?.done ?? false
         try setCompletion(habitId, day: day, done: !done)
+    }
+
+    public enum HabitOccurrenceAction: Sendable {
+        case skip(day: String, note: String?)
+        case unskip(day: String)
+        case pause(until: String?)
+        case resume
+    }
+
+    public struct HabitExceptionChange: Sendable {
+        let habitID: String
+        let before: HabitExceptions
+        let after: HabitExceptions
+    }
+
+    public func changeHabitOccurrence(_ id: String, action: HabitOccurrenceAction) throws -> HabitExceptionChange? {
+        guard let row = try getHabit(id), !row.deleted else { return nil }
+        let today = today()
+        let before = try habitExceptions(id)
+        var after = before
+        switch action {
+        case .skip(let day, let note):
+            guard Dates.isDateKey(day), day <= today, Schedule.isScheduled(row.domain.schedule, day),
+                  row.createdOn.map({ day >= $0 }) ?? true, try getCompletion(id, day)?.done != true,
+                  before.pause(on: day) == nil else { return nil }
+            if row.createdOn == nil {
+                let oldest = try db.query("SELECT MIN(day) FROM completions WHERE habitId = ? AND done = 1", .text(id)) {
+                    $0.textOrNil(0)
+                }.first ?? nil
+                if let oldest, day < oldest { return nil }
+            }
+            after.skips[day] = .init(note: note)
+        case .unskip(let day):
+            after.skips.removeValue(forKey: day)
+        case .pause(let resume):
+            guard before.pause(on: today) == nil, resume.map({ Dates.isDateKey($0) && $0 > today }) ?? true else { return nil }
+            after = .init(skips: before.skips, pauses: before.pauses + [.init(start: today, resume: resume)])
+        case .resume:
+            guard let index = before.pauses.firstIndex(where: { $0.contains(today) }) else { return nil }
+            if before.pauses[index].start == today { after.pauses.remove(at: index) }
+            else { after.pauses[index].resume = today }
+        }
+        guard after != before else { return nil }
+        try writeHabitExceptions(after, id: id)
+        return HabitExceptionChange(habitID: id, before: before, after: after)
+    }
+
+    public func replayHabitOccurrence(_ change: HabitExceptionChange, undo: Bool) throws {
+        let expected = undo ? change.after : change.before
+        guard let habit = try getHabit(change.habitID), !habit.deleted,
+              try habitExceptions(change.habitID) == expected else {
+            throw TaskChangeError.conflict
+        }
+        try writeHabitExceptions(undo ? change.before : change.after, id: change.habitID)
+    }
+
+    private func habitExceptions(_ id: String) throws -> HabitExceptions {
+        HabitExceptions.decode(try getSetting(HabitExceptions.key(id))?.value)
+    }
+
+    private func writeHabitExceptions(_ value: HabitExceptions, id: String) throws {
+        let key = HabitExceptions.key(id)
+        let current = try getSetting(key)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let json = String(decoding: try encoder.encode(value), as: UTF8.self)
+        try Self.writeSetting(db, SettingEntity(key: key, value: json, updatedAt: stamp(current?.updatedAt), dirty: true))
+        try touched(.habits)
     }
 
     // MARK: Tasks
@@ -960,6 +1041,24 @@ public actor MinkStore {
         guard current?.value != json else { return }
         try Self.writeSetting(db, SettingEntity(key: key, value: json, updatedAt: stamp(current?.updatedAt), dirty: true))
         onChange?(StoreChange(kind: .settings, local: true))
+    }
+
+    private func priorityKey(_ day: String) -> String { TaskSettingKey.make("todayPriorities_", id: day) }
+
+    private func dailyPriorities(_ day: String) throws -> [String] {
+        guard let json = try getSetting(priorityKey(day))?.value,
+              let ids = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return [] }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }.prefix(3).map { $0 }
+    }
+
+    public func updateTodayPriorities(_ day: String, action: TodayPriorityAction) throws {
+        guard Dates.isDateKey(day), day == today() else { return }
+        let existing = try dailyPriorities(day)
+        let result = action.applying(to: existing, available: Set(try activeTasks().map(\.id)))
+        guard result != existing else { return }
+        let json = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+        try setSetting(priorityKey(day), json: json)
     }
 
     /// A saved session is immutable and keyed by its ID. Replaying after a crash or

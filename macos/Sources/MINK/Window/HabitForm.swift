@@ -43,7 +43,16 @@ struct HabitFormSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     preview
-                    if let habit { stats(habit) }
+                    if let habit {
+                        stats(habit)
+                        Menu("Tracking Actions") {
+                            HabitOccurrenceActions(habit: habit, day: model.today, includePause: true, showEditors: false)
+                        }
+                        if let pause = habit.exceptions.pause(on: model.today) {
+                            Text(pause.resume.map { "Resumes " + Dates.formatFullDate($0) } ?? "Paused until resumed")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     nameField
                     iconField
                     scheduleField

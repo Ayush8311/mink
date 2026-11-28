@@ -9,6 +9,7 @@ struct WindowHabitsPage: View {
     @State private var forward = true
     @State private var form: HabitFormTarget?
     @State private var reset = 0
+    @State private var insightsExpanded = true
 
     var body: some View {
         @Bindable var local = model
@@ -36,9 +37,12 @@ struct WindowHabitsPage: View {
                 }
             }
             if !model.habits.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Habit Insights").font(.headline)
-                    WindowInsightsPage(embedded: true)
+                DisclosureGroup("Habit Insights", isExpanded: $insightsExpanded) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if model.prefs.showHabitHeatmap { HabitHeatmapView(jump: go) }
+                        WindowInsightsPage(embedded: true)
+                    }
+                    .padding(.top, 8)
                 }
             }
         }
@@ -337,30 +341,24 @@ struct HabitGrid: View {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                         Section {
                             ForEach(model.habits) { habit in
-                                let start = Stats.trackingStart(habit, model.completions)
                                 HStack(spacing: 0) {
                                     Color.clear.frame(width: labelWidth, height: rowHeight)
                                     ForEach(dates) { day in
-                                        let done = model.isDone(habit.id, day.key)
-                                        let unavailable = start.map { day.key < $0 } ?? false
-                                        let scheduled = Schedule.isScheduled(habit.schedule, day.key)
+                                        let occurrence = Stats.occurrence(habit, model.completions, day.key, today: today)
+                                        let done = occurrence == .completed
                                         CompletionSquare(done: done, future: day.future, today: day.today,
                                                          size: compact ? 23 : 25, palette: HabitPalette.of(habit.color),
-                                                         unavailable: unavailable ? "Before tracking began" : (!scheduled && !done ? "Not scheduled" : nil),
-                                                         label: habit.name + ", " + day.label) {
+                                                         unavailable: occurrence.eligible || occurrence == .future ? nil : occurrence.label,
+                                                         marker: done ? nil : occurrence.symbol, label: habit.name + ", " + day.label) {
                                             model.setCheckIn(habit.id, day: day.key, done: !done)
                                         }
                                         .frame(width: dayWidth, height: rowHeight)
                                         .background(tint(day))
                                         .contextMenu {
-                                            if !day.future && !unavailable && (scheduled || done) {
-                                                Button(done ? "Mark Incomplete" : "Mark Completed") {
-                                                    model.setCheckIn(habit.id, day: day.key, done: !done)
-                                                }
-                                            }
+                                            HabitOccurrenceActions(habit: habit, day: day.key)
                                             Button("View Occurrence Details") {
-                                                let state = done ? "Completed" : day.future ? "Future"
-                                                    : unavailable ? "Before tracking began" : scheduled ? "Incomplete" : "Not scheduled"
+                                                var state = occurrence.label
+                                                if case .skipped(let note) = occurrence, let note { state += " · " + note }
                                                 cellDetails = CellDetails(habit: habit.name, label: day.label, state: state)
                                             }
                                         }
@@ -481,12 +479,7 @@ struct HabitGrid: View {
                         .contextMenu {
                             Button("Edit Habit") { onEdit(habit.id) }
                             Button("Duplicate Habit…") { onDuplicate(habit.id) }
-                            if Schedule.isScheduled(habit.schedule, today) {
-                                let done = model.isDone(habit.id, today)
-                                Button(done ? "Mark Not Done Today" : "Mark Done Today") {
-                                    model.setCheckIn(habit.id, day: today, done: !done)
-                                }
-                            }
+                            HabitOccurrenceActions(habit: habit, day: today, includePause: true)
                             Button("Move Up") { moveHabit(habit.id, by: -1) }.disabled(habit.id == habits.first?.id)
                             Button("Move Down") { moveHabit(habit.id, by: 1) }.disabled(habit.id == habits.last?.id)
                         }
@@ -564,6 +557,7 @@ struct PanelHabitsPage: View {
     let expanded: Bool
     @State private var form: HabitFormTarget?
     @State private var reset = 0
+    @State private var insightsExpanded = false
 
     var body: some View {
         let cursor = model.habitPanelCursor
@@ -589,17 +583,29 @@ struct PanelHabitsPage: View {
             if model.habits.isEmpty {
                 EmptyLine(symbol: "leaf", text: "Add a habit to start tracking.")
             } else {
-                HabitGrid(days: days, wide: !expanded, compact: !expanded, maxHeight: expanded ? 420 : 635, scrollKey: "panel", reset: reset,
+                HabitGrid(days: days, wide: !expanded, compact: !expanded, maxHeight: expanded ? 420 : (insightsExpanded ? 300 : 635), scrollKey: "panel", reset: reset,
                           onEdit: { form = .edit($0) }, onDuplicate: { form = .duplicate($0) })
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            if expanded && !model.habits.isEmpty {
-                ScrollView {
-                    WindowInsightsPage(embedded: true)
+            if !model.habits.isEmpty {
+                DisclosureGroup("Habit Insights", isExpanded: $insightsExpanded) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if model.prefs.showHabitHeatmap {
+                                HabitHeatmapView { key in
+                                    model.habitPanelCursor = key
+                                    model.habitPanelWeekAnchors[Dates.monthStart(key)] = key
+                                    reset += 1
+                                }
+                            }
+                            if expanded { WindowInsightsPage(embedded: true) }
+                        }
+                    }
+                    .frame(minHeight: 120, maxHeight: 265)
                 }
-            } else {
-                Spacer(minLength: 0)
+                .padding(.vertical, 4)
             }
+            Spacer(minLength: 0)
         }
         .padding(12)
         .sheet(item: $form) { HabitFormSheet(target: $0, monthKey: cursor) { form = nil }.environment(model) }
@@ -684,6 +690,7 @@ struct CompletionSquare: View {
     var size: CGFloat = 26
     var palette: HabitPalette.Colors?
     var unavailable: String?
+    var marker: String? = nil
     let label: String
     let action: () -> Void
     @Environment(\.accentTokens) private var accent
@@ -696,7 +703,11 @@ struct CompletionSquare: View {
             ZStack {
                 shape.fill(fill)
                 if today { shape.strokeBorder(accent.ring, lineWidth: 1.5) }
-                if unavailable != nil && !done { Circle().fill(W.text3.opacity(0.5)).frame(width: 3, height: 3) }
+                if let marker {
+                    Image(systemName: marker).font(.system(size: size * 0.46, weight: .medium)).foregroundStyle(.secondary)
+                } else if unavailable != nil && !done {
+                    Circle().fill(W.text3.opacity(0.5)).frame(width: 3, height: 3)
+                }
                 if future { shape.strokeBorder(W.border, lineWidth: 1) }
                 TickShape().trim(from: 0, to: done ? 1 : 0)
                     .stroke(palette?.on ?? .white, style: StrokeStyle(lineWidth: 2.2 * size / 16 * 0.64, lineCap: .round, lineJoin: .round))

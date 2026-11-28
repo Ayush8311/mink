@@ -148,7 +148,18 @@ final class Preferences {
     var focusMiniTimerPosition: MiniTimerPosition { didSet { d.set(focusMiniTimerPosition.rawValue, forKey: "focusMiniTimerPosition") } }
 
     var calendarVisible: Bool { didSet { d.set(calendarVisible, forKey: "calendarVisible") } }
+    var dashboardLayouts: [String: DashboardLayout] {
+        didSet { d.set(try? JSONEncoder().encode(dashboardLayouts), forKey: "dashboardLayouts") }
+    }
+
+    func dashboardLayout(_ mode: DashboardMode) -> DashboardLayout {
+        if let saved = dashboardLayouts[mode.rawValue] { return saved.normalized() }
+        return DashboardLayout(hidden: todaySummary ? [.timeline] : [.timeline, .progress])
+    }
+
     var todaySummary: Bool { didSet { d.set(todaySummary, forKey: "todaySummary") } }
+    var showHabitHeatmap: Bool { didSet { d.set(showHabitHeatmap, forKey: "showHabitHeatmap") } }
+    var habitHeatmapPeriod: HabitHeatmap.Period { didSet { d.set(habitHeatmapPeriod.rawValue, forKey: "habitHeatmapPeriod") } }
     var habitSummary: Bool { didSet { d.set(habitSummary, forKey: "habitSummary") } }
     var taskSummary: Bool { didSet { d.set(taskSummary, forKey: "taskSummary") } }
 
@@ -175,7 +186,10 @@ final class Preferences {
         focusMiniTimerOnTop = d.object(forKey: "focusMiniTimerOnTop") as? Bool ?? true
         focusMiniTimerPosition = MiniTimerPosition(rawValue: d.string(forKey: "focusMiniTimerPosition") ?? "") ?? .topRight
         calendarVisible = d.object(forKey: "calendarVisible") as? Bool ?? false
+        dashboardLayouts = d.data(forKey: "dashboardLayouts").flatMap { try? JSONDecoder().decode([String: DashboardLayout].self, from: $0) } ?? [:]
         todaySummary = d.object(forKey: "todaySummary") as? Bool ?? true
+        showHabitHeatmap = d.object(forKey: "showHabitHeatmap") as? Bool ?? true
+        habitHeatmapPeriod = HabitHeatmap.Period(rawValue: d.string(forKey: "habitHeatmapPeriod") ?? "") ?? .calendarYear
         habitSummary = d.object(forKey: "habitSummary") as? Bool ?? true
         taskSummary = d.object(forKey: "taskSummary") as? Bool ?? true
         appearance = Appearance(rawValue: d.string(forKey: "appearance") ?? "") ?? .system

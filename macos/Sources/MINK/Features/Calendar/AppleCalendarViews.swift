@@ -62,27 +62,6 @@ struct CalendarEventChip: View {
     }
 }
 
-struct TodayCalendarEvents: View {
-    @Environment(AppModel.self) private var model
-    let scope: AppleCalendar.Scope
-
-    var body: some View {
-        let events = model.appleCalendar.events(scope)
-        Group {
-            if !events.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Apple Calendar").font(.headline).accessibilityAddTraits(.isHeader)
-                    ForEach(events) { event in CalendarEventChip(event: event) }
-                }
-            }
-        }
-        .task(id: model.today) {
-            model.appleCalendar.request(CalendarOccurrence.range(model.today, through: model.today), scope: scope)
-        }
-        .onDisappear { model.appleCalendar.request(nil, scope: scope) }
-    }
-}
-
 struct CurrentTimeMarker: View {
     let day: String
     let hourHeight: CGFloat

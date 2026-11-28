@@ -75,7 +75,9 @@ class ReminderDelivery(private val context: Context, private val database: MinkD
     }
 
     private suspend fun events(now: Instant): List<Event> = database.withTransaction {
-        val configurations = database.settings().all().filter { it.key.startsWith("reminder.") }
+        val configurations = database.settings().all().filter {
+            it.key.startsWith("reminder.") || it.key.startsWith("habitExceptions_")
+        }
             .mapNotNull { row -> runCatching { row.key to JSONObject(row.value) }.getOrNull() }.toMap()
         if (configurations.isEmpty()) return@withTransaction emptyList()
         val zone = ZoneId.systemDefault()
@@ -100,11 +102,13 @@ class ReminderDelivery(private val context: Context, private val database: MinkD
             for (habit in database.habits().active()) {
                 val key = configurationKey("habit", habit.id)
                 val config = configurations[key] ?: continue
+                val exceptions = configurations["habitExceptions_" + key.substringAfterLast('.').take(48)]
                 val days = habit.schedule?.split(',')?.mapNotNull(String::toIntOrNull).orEmpty()
                 for (offset in -1L..7L) {
                     val day = today.plusDays(offset)
                     if (days.isNotEmpty() && day.dayOfWeek.value % 7 !in days) continue
-                    if (habit.createdOn?.let { day.toString() < it } == true || (habit.id to day.toString()) in checked) continue
+                    if (habit.createdOn?.let { day.toString() < it } == true || (habit.id to day.toString()) in checked ||
+                        excludedHabitDay(exceptions, day.toString())) continue
                     reminders(config) { reminder ->
                         val time = when (reminder.optString("kind")) {
                             "clock" -> reminder.optString("localTime")
@@ -118,6 +122,20 @@ class ReminderDelivery(private val context: Context, private val database: MinkD
                 }
             }
         }
+    }
+
+    private fun excludedHabitDay(exceptions: JSONObject?, day: String): Boolean {
+        if (exceptions?.optJSONObject("skips")?.has(day) == true) return true
+        val pauses = exceptions?.optJSONArray("pauses") ?: return false
+        for (index in 0 until pauses.length()) {
+            val pause = pauses.optJSONObject(index) ?: continue
+            val start = pause.optString("start")
+            val resume = pause.optString("resume")
+            if (start.length == 10 && start <= day && (pause.isNull("resume") || (resume.length == 10 && day < resume))) {
+                return true
+            }
+        }
+        return false
     }
 
     private inline fun reminders(config: JSONObject?, action: (JSONObject) -> Unit) {

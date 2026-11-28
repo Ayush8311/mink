@@ -49,8 +49,19 @@ public enum Stats {
     /// Creation date, else (legacy data) the first check-in; nil means "always".
     public static func trackingStart(_ h: Habit, _ c: Completions) -> String? { h.createdOn ?? c[h.id]?.min() }
 
+    public static func occurrence(_ h: Habit, _ c: Completions, _ key: String, today: String) -> HabitOccurrence {
+        if key > today { return .future }
+        if isCompleted(c, h.id, key) { return .completed }
+        if let start = trackingStart(h, c), key < start { return .unavailable }
+        if !Schedule.isScheduled(h.schedule, key) { return .notScheduled }
+        if let skipped = h.exceptions.skips[key] { return .skipped(skipped.note) }
+        if h.exceptions.pause(on: key) != nil { return .paused }
+        return .incomplete
+    }
+
     public static func isApplicable(_ h: Habit, _ c: Completions, _ key: String) -> Bool {
-        guard Schedule.isScheduled(h.schedule, key) else { return false }
+        guard Schedule.isScheduled(h.schedule, key),
+              isCompleted(c, h.id, key) || !h.exceptions.isNeutral(key) else { return false }
         guard let start = trackingStart(h, c) else { return true }
         return key >= start
     }
@@ -65,7 +76,10 @@ public enum Stats {
 
     public static func habitProgress(_ h: Habit, _ c: Completions, _ keys: [String]) -> HabitProgress {
         let start = trackingStart(h, c)
-        let keys = keys.filter { (start == nil || $0 >= start!) && Schedule.isScheduled(h.schedule, $0) }
+        let keys = keys.filter {
+            (start == nil || $0 >= start!) && Schedule.isScheduled(h.schedule, $0) &&
+            (isCompleted(c, h.id, $0) || !h.exceptions.isNeutral($0))
+        }
         return HabitProgress(keys.filter { isCompleted(c, h.id, $0) }.count, keys.count)
     }
 
@@ -84,14 +98,14 @@ public enum Stats {
         var done = 0, total = 0
         for h in habits {
             let checked = isCompleted(c, h.id, key)
-            if !checked && !Schedule.isScheduled(h.schedule, key) { continue }
+            if !checked && !isApplicable(h, c, key) { continue }
             total += 1
             if checked { done += 1 }
         }
         return HabitProgress(done, total)
     }
 
-    public static func currentStreak(_ record: Set<String>?, today: String, schedule: [Int]?) -> Int {
+    public static func currentStreak(_ record: Set<String>?, today: String, schedule: [Int]?, exceptions: HabitExceptions = .init()) -> Int {
         guard let record, let first = record.min() else { return 0 }
         var streak = 0
         var n = Dates.number(today)
@@ -100,20 +114,22 @@ public enum Stats {
         while n >= firstN {
             let key = Dates.key(n)
             if Schedule.isScheduled(schedule, key) {
-                if record.contains(key) { streak += 1 } else if n != todayN { break }
+                if record.contains(key) { streak += 1 }
+                else if n != todayN && !exceptions.isNeutral(key) { break }
             }
             n -= 1
         }
         return streak
     }
 
-    public static func bestStreak(_ record: Set<String>?, schedule: [Int]?) -> Int {
+    public static func bestStreak(_ record: Set<String>?, schedule: [Int]?, exceptions: HabitExceptions = .init()) -> Int {
         guard let record, let first = record.min(), let last = record.max() else { return 0 }
         var best = 0, run = 0
         for n in Dates.number(first)...Dates.number(last) {
             let key = Dates.key(n)
             guard Schedule.isScheduled(schedule, key) else { continue }
-            run = record.contains(key) ? run + 1 : 0
+            if record.contains(key) { run += 1 }
+            else if !exceptions.isNeutral(key) { run = 0 }
             best = max(best, run)
         }
         return best
@@ -121,7 +137,8 @@ public enum Stats {
 
     public static func streaks(_ h: Habit, _ c: Completions, today: String) -> Streaks {
         let r = c[h.id]
-        return Streaks(current: currentStreak(r, today: today, schedule: h.schedule), best: bestStreak(r, schedule: h.schedule))
+        return Streaks(current: currentStreak(r, today: today, schedule: h.schedule, exceptions: h.exceptions),
+                       best: bestStreak(r, schedule: h.schedule, exceptions: h.exceptions))
     }
 
     public struct Leader: Sendable { public var habit: Habit?; public var value: Int }

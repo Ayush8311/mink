@@ -32,6 +32,7 @@ struct RootView: View {
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
         .environment(\.cardColors, reduceTransparency || model.prefs.glassIntensity == 0 ? .panelOpaque : .glass)
         .font(.system(size: 13))
+        .modifier(HabitDecisionPresentation(target: .panel))
         .modifier(FocusHistoryPresentation(target: .panel))
         .calendarExportPresentation(.panel)
         .bulkTaskPresentation(target: .panel)
@@ -103,7 +104,7 @@ struct PageHost: View {
 
     @ViewBuilder private func pageView(_ page: Page, active: Bool) -> some View {
         switch page {
-        case .today: PanelTodayPage(expanded: model.panelMode(for: .today) == .expanded)
+        case .today: PanelTodayPage(expanded: model.panelMode(for: .today) == .expanded, active: active)
         case .tasks: WindowCalendarPage(target: .panel, active: active)
         case .habits: PanelHabitsPage(expanded: model.panelMode(for: .habits) == .expanded)
         case .settings: SettingsView(panel: true)

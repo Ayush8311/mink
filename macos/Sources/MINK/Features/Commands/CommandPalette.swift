@@ -294,13 +294,30 @@ struct CommandPalette: View {
                                 detail: Schedule.describe(habit.schedule), keywords: "habit routine details insights", disposition: .navigate) {
                 shell.openHabitFromPalette(habit.id, target: target)
             })
-            if Schedule.isScheduled(habit.schedule, model.today) {
+            let occurrence = Stats.occurrence(habit, model.completions, model.today, today: model.today)
+            if occurrence.eligible {
                 let done = model.isDone(habit.id, model.today)
                 values.append(.init(id: "habit.check." + habit.id, title: (done ? "Reopen " : "Complete ") + habit.name,
                                     group: "Habits", symbol: "checkmark.circle", detail: "Today", keywords: "habit check-in") {
                     model.setCheckIn(habit.id, day: model.today, done: !done)
                 })
             }
+            if occurrence == .incomplete {
+                values.append(.init(id: "habit.skip." + habit.id, title: "Skip " + habit.name, group: "Habits",
+                                    symbol: "arrow.uturn.forward", detail: "Today") {
+                    model.changeHabitOccurrence(habit.id, action: .skip(day: model.today, note: nil))
+                })
+            } else if case .skipped = occurrence {
+                values.append(.init(id: "habit.unskip." + habit.id, title: "Remove Skip for " + habit.name, group: "Habits",
+                                    symbol: "arrow.uturn.backward", detail: "Today") {
+                    model.changeHabitOccurrence(habit.id, action: .unskip(day: model.today))
+                })
+            }
+            let paused = habit.exceptions.pause(on: model.today) != nil
+            values.append(.init(id: "habit.pause." + habit.id, title: (paused ? "Resume " : "Pause ") + habit.name,
+                                group: "Habits", symbol: paused ? "play.circle" : "pause.circle") {
+                model.changeHabitOccurrence(habit.id, action: paused ? .resume : .pause(until: nil))
+            })
         }
         for event in model.appleCalendar.events(.palette) {
             values.append(.init(id: "event." + event.id, title: event.title, group: "Apple Calendar", symbol: "calendar",

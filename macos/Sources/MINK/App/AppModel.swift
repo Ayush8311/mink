@@ -73,6 +73,7 @@ final class AppModel {
     }
 
     // Time
+    private(set) var todayPriorities: [String] = []
     private(set) var today = Dates.todayKey()
     private(set) var nowClock = TaskRules.clock(Date())
 
@@ -117,12 +118,14 @@ final class AppModel {
     var focusQuickAdd = 0
     var settingsCategory: SettingsCategory = .general
     var settingsAnchor: String?
+    var dashboardSettingsMode = DashboardMode.compact
     var newHabitTarget: ComposerRequest.Target?
     struct HabitDetailRequest: Equatable {
         var id: String
         var target: ComposerRequest.Target
     }
     var habitDetailRequest: HabitDetailRequest?
+    var habitDecision: HabitDecision?
     private(set) var constrainedPanel = false
     private var panelModes: [String: String] = [:]
     var panelMode: PanelMode { panelMode(for: page) }
@@ -206,7 +209,8 @@ final class AppModel {
     }
 
     func quickAddToday(_ name: String, target: ComposerRequest.Target) {
-        if settings.notifyNewTasks {
+        let parsed = prefs.parseTaskInput ? TaskCapture.parse(name, lists: lists) : .init()
+        if settings.notifyNewTasks || !parsed.matches.isEmpty || !parsed.issues.isEmpty {
             composer = ComposerRequest(task: nil, date: today, time: nil, listId: nil, target: target, initialName: name)
         } else {
             addTask(TaskFields(name: name, dueDate: today))
@@ -394,7 +398,11 @@ final class AppModel {
     private func refreshClock() {
         let now = Date()
         let key = Dates.todayKey(now: now)
-        if key != today { today = key }
+        if key != today {
+            today = key
+            todayPriorities = []
+            Task { await reload() }
+        }
         let c = TaskRules.clock(now)
         if c != nowClock { nowClock = c }
     }
@@ -434,6 +442,7 @@ final class AppModel {
         if remindersChanged { refreshNotifications() }
         let p = (try? await store.pendingChanges()) ?? 0
         if p != pending { pending = p }
+        if snap.priorityDay == today { todayPriorities = snap.todayPriorities }
         if snap.focusSessions != focusSessions { focusSessions = snap.focusSessions }
         if !loaded { loaded = true }
         focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
@@ -645,6 +654,7 @@ final class AppModel {
         calendarExportRequest = nil
         focusHistoryTarget = nil
         habitDetailRequest = nil
+        habitDecision = nil
         clearTaskSelection()
         taskHistoryGeneration += 1
         taskUndoHistory.removeAll()
@@ -842,6 +852,29 @@ final class AppModel {
 
     func setRetention(_ r: TaskRetention) { perform { try await $0.setSetting(AppSettings.taskRetentionKey, json: AppSettings.json(r.rawValue)) } }
     func setSections(_ s: Sections) { perform { try await $0.setSetting(AppSettings.sectionsKey, json: AppSettings.json(s.rawValue)) } }
+
+    func changeHabitOccurrence(_ id: String, action: MinkStore.HabitOccurrenceAction) {
+        let title: String
+        let symbol: String
+        switch action {
+        case .skip: (title, symbol) = ("Skipped habit", "arrow.uturn.forward")
+        case .unskip: (title, symbol) = ("Removed habit skip", "arrow.uturn.backward")
+        case .pause: (title, symbol) = ("Paused habit", "pause.circle")
+        case .resume: (title, symbol) = ("Resumed habit", "play.circle")
+        }
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let change = try await store.changeHabitOccurrence(id, action: action),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            self.registerHistory(title, symbol: symbol) { store, undo in
+                try await store.replayHabitOccurrence(change, undo: undo)
+            }
+        }
+    }
+
+    func changeTodayPriorities(_ action: TodayPriorityAction) {
+        let day = today
+        perform { try await $0.updateTodayPriorities(day, action: action) }
+    }
 
     func startFocus(_ mode: FocusMode? = nil, task: TaskItem? = nil) {
         let association = task.map { item in

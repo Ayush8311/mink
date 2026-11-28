@@ -105,6 +105,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>UTTypeIdentifier</key><string>com.ayush8311.mink.task-list</string>
     <key>UTTypeDescription</key><string>MINK Task List Reference</string>
     <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>com.ayush8311.mink.dashboard-module</string>
+    <key>UTTypeDescription</key><string>MINK Dashboard Module</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
   </dict></array>
   <key>CFBundleURLTypes</key>
   <array>

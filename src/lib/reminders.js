@@ -27,6 +27,14 @@ function taskReminderTime(task, reminder) {
   return previous.setDate(previous.getDate() - 1);
 }
 
+function excludedHabitDay(exceptions, day) {
+  if (exceptions?.skips?.[day]) return true;
+  return Array.isArray(exceptions?.pauses) && exceptions.pauses.some((pause) => {
+    const { start, resume } = pause ?? {};
+    return isDateKey(start) && start <= day && (resume == null || (isDateKey(resume) && day < resume));
+  });
+}
+
 export async function reminderEvents(state, now = Date.now()) {
   const preferences = state.preferences ?? {};
   if (!Object.keys(preferences).some((key) => key.startsWith('reminder.') && preferences[key]?.enabled)) return [];
@@ -50,10 +58,12 @@ export async function reminderEvents(state, now = Date.now()) {
     ...(state.habits ?? []).map(async (habit) => {
       const key = await reminderKey('habit', habit.id);
       const config = preferences[key];
+      const exceptions = preferences[`habitExceptions_${key.slice('reminder.habit.'.length, -16)}`];
       if (!config?.enabled) return;
       for (const delta of [-1, 0, 1]) {
         const day = addDays(today, delta);
-        if (!isScheduledOn(habit.schedule, day) || day < habit.createdAt || state.completions?.[habit.id]?.[day]) continue;
+        if (!isScheduledOn(habit.schedule, day) || day < habit.createdAt ||
+            state.completions?.[habit.id]?.[day] || excludedHabitDay(exceptions, day)) continue;
         for (const reminder of config.reminders) {
           if (!reminder || typeof reminder !== 'object') continue;
           const time = reminder.kind === 'clock' ? reminder.localTime : reminder.kind === 'scheduled' ? config.habitTime : null;

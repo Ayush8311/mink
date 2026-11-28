@@ -12,6 +12,7 @@ public struct Habit: Identifiable, Hashable, Sendable {
     /// Weekdays (0 = Sunday … 6 = Saturday), 1–6 of them; nil = every day.
     public var schedule: [Int]?
     public var position: Double
+    public var exceptions: HabitExceptions = .init()
 
     public init(id: String, name: String, icon: String, emoji: String?, color: String, createdOn: String?, schedule: [Int]?, position: Double) {
         self.id = id; self.name = name; self.icon = icon; self.emoji = emoji; self.color = color

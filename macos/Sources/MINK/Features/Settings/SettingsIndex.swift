@@ -18,6 +18,8 @@ struct SettingsSearchEntry {
             .init(category: .panelWindow, title: "Panel & Window", symbol: "sidebar.left", keywords: "pin hover edge display spaces animation compact expanded status"),
             .init(category: .menuBar, title: "Menu Bar", symbol: "menubar.rectangle", keywords: "status icon timer progress quick actions"),
             .init(category: .focus, title: "Focus Timer", symbol: "timer", keywords: "pomodoro stopwatch break mini timer goals history sleep"),
+            .init(category: .todayDashboard, title: "Customize Today", symbol: "rectangle.grid.1x2", keywords: "dashboard modules layout priorities timeline progress reorder"),
+            .init(category: .habitPreferences, title: "Habit Tracking", symbol: "leaf", keywords: "heatmap habits insights grid summary"),
             .init(category: .about, title: "About", symbol: "info.circle", keywords: "build version documentation"),
         ]
     }

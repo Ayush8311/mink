@@ -55,6 +55,24 @@ export function isPreferenceValue(key, value) {
   if (/^reminder\.(task|habit)\.[0-9a-f]{64}$/.test(key)) {
     return value && typeof value.enabled === 'boolean' && Array.isArray(value.reminders);
   }
+  // Preserve the macOS sidecars on load and backup. Their feature UI lives on macOS.
+  if (/^habitExceptions_[0-9a-f]{48}$/.test(key)) {
+    return value && typeof value === 'object' && !Array.isArray(value.skips) &&
+      value.skips && typeof value.skips === 'object' && Array.isArray(value.pauses);
+  }
+  if (/^taskTiming_[0-9a-f]{48}$/.test(key)) {
+    return value && typeof value === 'object' && !Array.isArray(value) &&
+      ['scheduledMinutes', 'effortMinutes'].every((entry) =>
+        value[entry] == null || (Number.isInteger(value[entry]) && value[entry] >= 1 && value[entry] <= 1440));
+  }
+  if (/^taskChecklist_[0-9a-f]{48}$/.test(key)) return Array.isArray(value) && value.length <= 100;
+  if (/^focusSession_[0-9a-f]{48}$/.test(key)) {
+    return value && typeof value.id === 'string' && Array.isArray(value.intervals) &&
+      Number.isFinite(value.began) && Number.isFinite(value.ended);
+  }
+  if (/^todayPriorities_[0-9a-f]{48}$/.test(key)) {
+    return Array.isArray(value) && value.length <= 3 && value.every((id) => typeof id === 'string');
+  }
   if (key in CHOICES) return CHOICES[key].includes(value);
   if (key === 'retentionSince') return Number.isFinite(value) && value > 0;
   return false;

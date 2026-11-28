@@ -305,6 +305,7 @@ struct MainAppView: View {
         }
         .tint(shell.accent.resolved(model.prefs).base)
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
+        .modifier(HabitDecisionPresentation(target: .window))
         .modifier(FocusHistoryPresentation(target: .window))
         .calendarExportPresentation(.window)
         .bulkTaskPresentation(target: .window)
