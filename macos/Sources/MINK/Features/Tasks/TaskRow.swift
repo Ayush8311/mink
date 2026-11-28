@@ -194,6 +194,7 @@ struct TaskMenu: View {
         Button("Duplicate…") { model.duplicateTask(task, target: target) }
         TaskChecklistActions(task: task)
         AppleCalendarTaskAction(task: task)
+        FocusTaskActions(task: task)
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         if !task.isDone {
             Menu("Postpone") { PostponeItems(task: task, editing: $editing) }

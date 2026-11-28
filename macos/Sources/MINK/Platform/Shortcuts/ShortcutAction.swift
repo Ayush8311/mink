@@ -3,14 +3,14 @@ import Carbon.HIToolbox
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General", appearance = "Appearance", notifications = "Notifications", layout = "Layout"
-    case shortcuts = "Keyboard Shortcuts", sync = "Sync & Account", about = "About", calendar = "Calendar"
+    case shortcuts = "Keyboard Shortcuts", sync = "Sync & Account", about = "About", calendar = "Calendar", focus = "Focus", panelWindow = "Panel & Window", menuBar = "Menu Bar"
     var id: Self { self }
 }
 
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
-    case general, appearance, notifications, layout, shortcuts, syncSettings, about, calendarSettings
-    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks, commandPalette
+    case general, appearance, notifications, layout, shortcuts, syncSettings, about, calendarSettings, focusSettings, panelSettings, menuBarSettings
+    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks, commandPalette, focusStart, focusPause, focusHistory, panelPin
 
     var id: Self { self }
 
@@ -35,6 +35,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .syncSettings: .sync
         case .about: .about
         case .calendarSettings: .calendar
+        case .focusSettings: .focus
+        case .panelSettings: .panelWindow
+        case .menuBarSettings: .menuBar
         default: nil
         }
     }
@@ -46,6 +49,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .newTask, .quickAdd, .selectTasks: return "Tasks"
         case .newHabit: return "Habits"
         case .calendarToday: return "Calendar"
+        case .focusStart, .focusPause, .focusHistory: return "Focus"
+        case .panelPin, .panelMode: return "Panel"
         default: return "Application"
         }
     }
@@ -64,6 +69,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .redo: return "Redo"
         case .selectTasks: return "Select Tasks"
         case .commandPalette: return "Command Palette"
+        case .focusStart: return "Start Focus"
+        case .focusPause: return "Pause or Resume Focus"
+        case .focusHistory: return "Focus History"
+        case .panelPin: return "Toggle Panel Pin"
         default: return rawValue
         }
     }
@@ -87,6 +96,13 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .calendarToday: key = kVK_ANSI_T; flags |= shiftKey
         case .syncNow: key = kVK_ANSI_R
         case .calendarSettings: key = kVK_ANSI_8; flags |= optionKey
+        case .focusSettings: key = kVK_ANSI_9; flags |= optionKey
+        case .panelSettings: key = kVK_ANSI_P; flags |= optionKey
+        case .menuBarSettings: key = kVK_ANSI_M; flags |= optionKey
+        case .focusStart: key = kVK_ANSI_F; flags |= optionKey
+        case .focusPause: key = kVK_ANSI_R; flags |= optionKey
+        case .focusHistory: key = kVK_ANSI_H; flags |= optionKey | shiftKey
+        case .panelPin: key = kVK_ANSI_P; flags |= shiftKey
         case .commandPalette: key = kVK_ANSI_K
         case .selectTasks: key = kVK_ANSI_A
         case .undo: key = kVK_ANSI_Z

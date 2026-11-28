@@ -80,6 +80,9 @@ final class Preferences {
     var appearance: Appearance { didSet { d.set(appearance.rawValue, forKey: "appearance") } }
     var shortcutEnabled: Bool { didSet { d.set(shortcutEnabled, forKey: "shortcutEnabled") } }
     var shortcut: Shortcut { didSet { d.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") } }
+    var menuBarMode: MenuBarMode { didSet { d.set(menuBarMode.rawValue, forKey: "menuBarMode") } }
+    var menuBarTimerTakeover: Bool { didSet { d.set(menuBarTimerTakeover, forKey: "menuBarTimerTakeover") } }
+    var menuBarMaxCharacters: Int { didSet { d.set(menuBarMaxCharacters, forKey: "menuBarMaxCharacters") } }
     var showInMenuBar: Bool { didSet { d.set(showInMenuBar, forKey: "showInMenuBar") } }
     var swipeNavigation: Bool { didSet { d.set(swipeNavigation, forKey: "swipeNavigation") } }
     var edgeGesture: Bool { didSet { d.set(edgeGesture, forKey: "edgeGesture") } }
@@ -137,6 +140,13 @@ final class Preferences {
 
     var showCurrentTime: Bool { didSet { d.set(showCurrentTime, forKey: "showCalendarCurrentTime") } }
 
+    var panelOptions: PanelPreferences { didSet { d.set(try? JSONEncoder().encode(panelOptions.normalized()), forKey: "panelOptions") } }
+
+    var focusOptions: FocusOptions { didSet { d.set(try? JSONEncoder().encode(focusOptions.normalized()), forKey: "focusOptions") } }
+    var showFocusMiniTimer: Bool { didSet { d.set(showFocusMiniTimer, forKey: "showFocusMiniTimer") } }
+    var focusMiniTimerOnTop: Bool { didSet { d.set(focusMiniTimerOnTop, forKey: "focusMiniTimerOnTop") } }
+    var focusMiniTimerPosition: MiniTimerPosition { didSet { d.set(focusMiniTimerPosition.rawValue, forKey: "focusMiniTimerPosition") } }
+
     var calendarVisible: Bool { didSet { d.set(calendarVisible, forKey: "calendarVisible") } }
     var todaySummary: Bool { didSet { d.set(todaySummary, forKey: "todaySummary") } }
     var habitSummary: Bool { didSet { d.set(habitSummary, forKey: "habitSummary") } }
@@ -159,6 +169,11 @@ final class Preferences {
         let snap = d.integer(forKey: "calendarSnapMinutes")
         calendarSnapMinutes = [5, 10, 15, 30, 60].contains(snap) ? snap : 15
         showCurrentTime = d.object(forKey: "showCalendarCurrentTime") as? Bool ?? true
+        panelOptions = (d.data(forKey: "panelOptions").flatMap { try? JSONDecoder().decode(PanelPreferences.self, from: $0) } ?? .init()).normalized()
+        focusOptions = (d.data(forKey: "focusOptions").flatMap { try? JSONDecoder().decode(FocusOptions.self, from: $0) } ?? .init()).normalized()
+        showFocusMiniTimer = d.bool(forKey: "showFocusMiniTimer")
+        focusMiniTimerOnTop = d.object(forKey: "focusMiniTimerOnTop") as? Bool ?? true
+        focusMiniTimerPosition = MiniTimerPosition(rawValue: d.string(forKey: "focusMiniTimerPosition") ?? "") ?? .topRight
         calendarVisible = d.object(forKey: "calendarVisible") as? Bool ?? false
         todaySummary = d.object(forKey: "todaySummary") as? Bool ?? true
         habitSummary = d.object(forKey: "habitSummary") as? Bool ?? true
@@ -166,6 +181,9 @@ final class Preferences {
         appearance = Appearance(rawValue: d.string(forKey: "appearance") ?? "") ?? .system
         shortcutEnabled = !Config.isDevelopment && (d.object(forKey: "shortcutEnabled") as? Bool ?? true)
         shortcut = (d.data(forKey: "shortcut")).flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .defaultToggle
+        menuBarMode = MenuBarMode(rawValue: d.string(forKey: "menuBarMode") ?? "") ?? .icon
+        menuBarTimerTakeover = d.object(forKey: "menuBarTimerTakeover") as? Bool ?? true
+        menuBarMaxCharacters = min(32, max(8, d.object(forKey: "menuBarMaxCharacters") as? Int ?? 18))
         showInMenuBar = d.object(forKey: "showInMenuBar") as? Bool ?? false
         swipeNavigation = d.object(forKey: "swipeNavigation") as? Bool ?? true
         edgeGesture = d.object(forKey: "edgeGesture") as? Bool ?? false
@@ -176,6 +194,13 @@ final class Preferences {
             d.set((calendarVisible ? PanelMode.expanded : .compact).rawValue, forKey: "panelMode.tasks")
         }
     }
+}
+
+enum MiniTimerPosition: String, CaseIterable, Identifiable {
+    case topRight = "Top Right", topLeft = "Top Left", bottomRight = "Bottom Right", bottomLeft = "Bottom Left"
+    var id: Self { self }
+    var isRight: Bool { self == .topRight || self == .bottomRight }
+    var isTop: Bool { self == .topRight || self == .topLeft }
 }
 
 enum CalendarClock: String, CaseIterable, Identifiable {

@@ -15,6 +15,9 @@ struct SettingsSearchEntry {
             .init(category: .shortcuts, title: "Keyboard Shortcuts", symbol: "keyboard", keywords: "hotkeys command global keyboard shortcut capture palette"),
             .init(category: .sync, title: "Sync & Account", symbol: "person.crop.circle", keywords: "sign in sign out login cloud synchronization calendar sync"),
             .init(category: .calendar, title: "Apple Calendar Integration", symbol: "calendar", keywords: "calendar sync event export read only permission current time"),
+            .init(category: .panelWindow, title: "Panel & Window", symbol: "sidebar.left", keywords: "pin hover edge display spaces animation compact expanded status"),
+            .init(category: .menuBar, title: "Menu Bar", symbol: "menubar.rectangle", keywords: "status icon timer progress quick actions"),
+            .init(category: .focus, title: "Focus Timer", symbol: "timer", keywords: "pomodoro stopwatch break mini timer goals history sleep"),
             .init(category: .about, title: "About", symbol: "info.circle", keywords: "build version documentation"),
         ]
     }

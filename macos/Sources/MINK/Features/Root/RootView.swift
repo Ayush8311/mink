@@ -32,6 +32,7 @@ struct RootView: View {
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
         .environment(\.cardColors, reduceTransparency || model.prefs.glassIntensity == 0 ? .panelOpaque : .glass)
         .font(.system(size: 13))
+        .modifier(FocusHistoryPresentation(target: .panel))
         .calendarExportPresentation(.panel)
         .bulkTaskPresentation(target: .panel)
         .sheet(item: Binding(get: { model.composer?.target == .panel ? model.composer : nil }, set: { if $0 == nil { model.composer = nil } })) { request in
@@ -52,12 +53,16 @@ struct RootView: View {
                 IconButton(symbol: "plus", label: "New habit") { model.newHabitTarget = .panel }
                     .disabled(model.storeError != nil)
             }
-            IconButton(symbol: expanded ? "arrow.left.to.line" : "arrow.right.to.line", label: label) {
+            let right = model.prefs.panelOptions.edge == .right
+            IconButton(symbol: expanded != right ? "arrow.left.to.line" : "arrow.right.to.line", label: label) {
                 model.togglePanelMode()
             }
             .disabled(model.constrainedPanel)
             .help(model.prefs.binding(for: .panelMode).map { label + "  " + $0.display } ?? label)
-            IconButton(symbol: "chevron.left", label: "Close panel") { shell.panel.hide() }
+            let pinned = model.prefs.panelOptions.pinned
+            IconButton(symbol: pinned ? "pin.fill" : "pin", label: pinned ? "Unpin panel" : "Pin panel") { shell.panel.togglePin() }
+                .accessibilityValue(pinned ? "Pinned" : "Unpinned")
+            IconButton(symbol: model.prefs.panelOptions.edge.chevron, label: "Close panel") { shell.panel.hide() }
         }
         .frame(height: 40)
         .padding(.horizontal, 12)

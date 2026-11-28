@@ -20,6 +20,9 @@ final class AppModel {
 
     let notifications = NotificationScheduler()
     let appleCalendar: AppleCalendar
+    let focus: FocusManager
+    var focusHistoryTarget: ComposerRequest.Target?
+    private(set) var focusSessions: [FocusSession] = []
     var calendarExportRequest: CalendarExportRequest?
     private var reminderConfigurations: [String: ReminderConfiguration] = [:]
     private var reminderRefresh: Task<Void, Never>?
@@ -125,7 +128,10 @@ final class AppModel {
     var panelMode: PanelMode { panelMode(for: page) }
 
     func panelMode(for page: Page) -> PanelMode {
-        guard !constrainedPanel else { return .compact }
+        constrainedPanel ? .compact : preferredPanelMode(for: page)
+    }
+
+    func preferredPanelMode(for page: Page) -> PanelMode {
         if let raw = panelModes[page.rawValue] ?? prefs.d.string(forKey: "panelMode." + page.rawValue),
            let mode = PanelMode(rawValue: raw) { return mode }
         return .compact
@@ -264,6 +270,7 @@ final class AppModel {
             log.error("database open failed")
         }
         store = opened
+        focus = FocusManager(prefs: prefs, store: opened)
         storeError = failure
         let (a, m) = (api, authManager)
         engine = opened.map { SyncEngine(store: $0, api: a, auth: m) }
@@ -315,6 +322,7 @@ final class AppModel {
         }
         observeSystem()
         appleCalendar.start()
+        focus.startObserving()
     }
 
     private func observeSystem() {
@@ -426,7 +434,9 @@ final class AppModel {
         if remindersChanged { refreshNotifications() }
         let p = (try? await store.pendingChanges()) ?? 0
         if p != pending { pending = p }
+        if snap.focusSessions != focusSessions { focusSessions = snap.focusSessions }
         if !loaded { loaded = true }
+        focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
         if let openListId, !openListId.isEmpty && !lists.contains(where: { $0.id == openListId }) { self.openListId = nil }
         // A section hidden (here or on another device) takes its pages with it.
         if Page.main.contains(page) && !visiblePages.contains(page) { page = visiblePages.first ?? .today }
@@ -451,6 +461,7 @@ final class AppModel {
         let previous = auth
         auth = state
         guard previous != state else { return }
+        focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
         clearTaskHistory()
         Task { await realtime.stop() }
         if case .signedIn = state {
@@ -469,7 +480,11 @@ final class AppModel {
     /// The cloud keeps the data; this Mac's copy is removed. Pending changes go up first when possible.
     func signOut() async {
         signingOut = true
-        defer { signingOut = false }
+        focus.useAccount(snapshotOwner, available: false)
+        defer {
+            signingOut = false
+            focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
+        }
         clearTaskHistory()
         if let engine { await engine.sync() }
         await authManager.signOut()
@@ -628,6 +643,7 @@ final class AppModel {
     private func clearTaskHistory() {
         bulkTaskRequest = nil
         calendarExportRequest = nil
+        focusHistoryTarget = nil
         habitDetailRequest = nil
         clearTaskSelection()
         taskHistoryGeneration += 1
@@ -826,6 +842,20 @@ final class AppModel {
 
     func setRetention(_ r: TaskRetention) { perform { try await $0.setSetting(AppSettings.taskRetentionKey, json: AppSettings.json(r.rawValue)) } }
     func setSections(_ s: Sections) { perform { try await $0.setSetting(AppSettings.sectionsKey, json: AppSettings.json(s.rawValue)) } }
+
+    func startFocus(_ mode: FocusMode? = nil, task: TaskItem? = nil) {
+        let association = task.map { item in
+            let listName = lists.first { $0.id == item.listId }?.displayName ?? "General"
+            return FocusAssociation(task: item, listName: listName)
+        }
+        focus.start(mode ?? prefs.focusOptions.preferredMode, association: association)
+    }
+
+    func recordedFocus(taskID: String? = nil, during interval: DateInterval? = nil) -> TimeInterval {
+        guard searchHasCurrentAccountData else { return 0 }
+        let sessions = taskID.map { id in focusSessions.filter { $0.association?.taskID == id } } ?? focusSessions
+        return FocusStatistics.seconds(sessions, during: interval)
+    }
 
     // MARK: Derived
 

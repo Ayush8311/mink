@@ -305,6 +305,7 @@ struct MainAppView: View {
         }
         .tint(shell.accent.resolved(model.prefs).base)
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
+        .modifier(FocusHistoryPresentation(target: .window))
         .calendarExportPresentation(.window)
         .bulkTaskPresentation(target: .window)
         .sheet(item: Binding(get: { model.composer?.target == .window ? model.composer : nil }, set: { if $0 == nil { model.composer = nil } })) { request in

@@ -15,6 +15,7 @@ public struct Snapshot: Sendable, Equatable {
     public var lists: [TaskList] = []
     public var tasks: [TaskItem] = []
     public var settings: AppSettings = AppSettings()
+    public var focusSessions: [FocusSession] = []
     public var reminderConfigurations: [String: ReminderConfiguration] = [:]
     public init() {}
 }
@@ -196,6 +197,9 @@ public actor MinkStore {
         for (key, value) in try db.query("SELECT key, value FROM settings WHERE key GLOB 'reminder.*'", map: { ($0.text(0), $0.text(1)) }) {
             s.reminderConfigurations[key] = try? decoder.decode(ReminderConfiguration.self, from: Data(value.utf8))
         }
+        s.focusSessions = try db.query("SELECT value FROM settings WHERE key GLOB 'focusSession_*'") {
+            try? decoder.decode(FocusSession.self, from: Data($0.text(0).utf8))
+        }.compactMap { $0 }.sorted { ($0.ended, $0.id) > ($1.ended, $1.id) }
         return s
     }
 
@@ -957,6 +961,21 @@ public actor MinkStore {
         try Self.writeSetting(db, SettingEntity(key: key, value: json, updatedAt: stamp(current?.updatedAt), dirty: true))
         onChange?(StoreChange(kind: .settings, local: true))
     }
+
+    /// A saved session is immutable and keyed by its ID. Replaying after a crash or
+    /// reconnect leaves the history and outbox unchanged.
+    public func recordFocusSession(_ session: FocusSession, expectedOwner: String?) throws {
+        guard try meta(Self.metaOwner) == expectedOwner else { throw FocusWriteError.accountChanged }
+        let key = FocusSession.key(session.id)
+        guard try getSetting(key) == nil, session.activeSeconds > 0 else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let json = String(decoding: try encoder.encode(session), as: UTF8.self)
+        try Self.writeSetting(db, SettingEntity(key: key, value: json, updatedAt: stamp(nil), dirty: true))
+        try touched(.settings)
+    }
+
+    public enum FocusWriteError: Error { case accountChanged }
 
     // MARK: Retention
 

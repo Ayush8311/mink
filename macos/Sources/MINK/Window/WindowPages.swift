@@ -83,6 +83,7 @@ struct WindowTodayPage: View {
                     }
                 }
                 .animation(.smooth(duration: 0.3), value: pending.map(\.id))
+                FocusModule()
                 TodayCalendarEvents(scope: .todayWindow)
             }
         }

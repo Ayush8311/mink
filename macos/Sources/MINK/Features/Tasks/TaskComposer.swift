@@ -234,6 +234,10 @@ struct TaskComposer: View {
             minutesField("Estimated effort", text: Binding(get: { estimatedMinutes }, set: {
                 effort = $0; manual.insert(.estimate)
             }))
+            if let editing {
+                LabeledContent("Recorded focus", value: Duration.seconds(model.recordedFocus(taskID: editing.id))
+                    .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))).font(.caption)
+            }
             minutesField("Calendar duration", text: Binding(get: { scheduledMinutes }, set: {
                 duration = $0; manual.insert(.timeRange)
             }))

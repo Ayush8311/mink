@@ -1,4 +1,5 @@
 import AppKit
+import MINKCore
 import SwiftUI
 
 /// The floating panel. Non-activating: it takes keyboard focus without bringing MINK to
@@ -42,6 +43,12 @@ final class PanelController {
     weak var shell: Shell?
     private let swipe: PageSwipe
     private var outsideMonitor: Any?
+    private var hoverTimer: Timer?
+    private var hoverSince: Date?
+    private var hoverDisplay: CGDirectDisplayID?
+    private var hoverArmed = true
+    private var transition = 0
+    private var shownDisplayID: CGDirectDisplayID?
     private var spaceObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
     private(set) var isShown = false
@@ -61,8 +68,7 @@ final class PanelController {
                           styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
                           backing: .buffered, defer: true)
         p.isFloatingPanel = true
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        configure(p)
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.isMovable = false
@@ -149,35 +155,109 @@ final class PanelController {
 
     // MARK: Geometry
 
-    /// The screen under the pointer (where the user is looking), else the main screen.
-    private func targetScreen() -> NSScreen {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+    private var settings: PanelPreferences { model.prefs.panelOptions.normalized() }
+
+    private var animationScale: Double {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : settings.animation.multiplier
     }
 
-    /// Full height of the usable area (below the menu bar, beside or above the Dock), left edge.
+    private func targetScreen() -> NSScreen? {
+        let pointer = NSScreen.minkPointer
+        let primary = NSScreen.minkPrimary
+        let display = settings.display
+        if display == "pointer" { return pointer ?? primary }
+        if display == "primary" { return primary ?? pointer }
+        if display.hasPrefix("display:"), let id = UInt32(display.dropFirst("display:".count)),
+           let screen = NSScreen.screens.first(where: { $0.minkDisplayID == id }) { return screen }
+        return NSScreen.minkActiveApp() ?? pointer ?? primary
+    }
+
     private func frames(on screen: NSScreen) -> (shown: NSRect, hidden: NSRect) {
-        let v = screen.visibleFrame
-        let available = max(1, v.width - Self.margin * 2)
+        let visible = screen.visibleFrame
+        let available = max(1, visible.width - Self.margin * 2)
         model.setPanelConstraint(available < PanelMode.minimumExpandedWidth)
-        let preferred = model.panelMode == .expanded ? PanelMode.expandedWidth : PanelMode.compactWidth
-        let width = min(preferred, available)
-        let shown = NSRect(x: v.minX + Self.margin, y: v.minY + Self.margin, width: width, height: v.height - Self.margin * 2)
-        var hidden = shown
-        hidden.origin.x = v.minX - width - 4
-        return (shown, hidden)
+        let width = model.panelMode == .expanded ? PanelMode.expandedWidth : PanelMode.compactWidth
+        let frames = PanelGeometry.frames(in: visible, preferredWidth: width, margin: Self.margin, right: settings.edge == .right)
+        let adjacent = NSScreen.screens.contains { $0.minkDisplayID != screen.minkDisplayID && $0.frame.intersects(frames.hidden) }
+        return (frames.shown, adjacent ? frames.shown : frames.hidden)
+    }
+
+    private func configure(_ panel: MinkPanel) {
+        panel.level = settings.pinned ? .floating : .normal
+        panel.collectionBehavior = settings.allSpaces
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle] : [.moveToActiveSpace, .ignoresCycle]
+    }
+
+    func applyPreferences(chooseDisplay: Bool = false) {
+        if let panel {
+            configure(panel)
+            let current = NSScreen.screens.first { $0.minkDisplayID == shownDisplayID }
+            if isShown, let screen = (chooseDisplay ? targetScreen() : current ?? targetScreen()) {
+                shownDisplayID = screen.minkDisplayID
+                resizeTarget = frames(on: screen).shown
+                if let resizeTarget { panel.setFrame(resizeTarget, display: true) }
+                panel.invalidateShadow()
+                refreshOutsideMonitor()
+            }
+        }
+        updateHoverTimer()
+    }
+
+    func togglePin() { model.prefs.panelOptions.pinned.toggle(); applyPreferences() }
+
+    private func updateHoverTimer() {
+        if settings.hover && !Config.isPreview {
+            guard hoverTimer == nil else { return }
+            let timer = Timer(timeInterval: 0.14, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pollHover() }
+            }
+            timer.tolerance = 0.04
+            RunLoop.main.add(timer, forMode: .common)
+            hoverTimer = timer
+        } else {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+            hoverSince = nil
+            hoverDisplay = nil
+            hoverArmed = true
+        }
+    }
+
+    private func pollHover() {
+        guard let screen = NSScreen.minkPointer else { hoverSince = nil; return }
+        let point = NSEvent.mouseLocation
+        let edge = settings.edge == .left ? screen.frame.minX : screen.frame.maxX
+        let region = settings.hoverRegion
+        guard abs(point.x - edge) <= region, point.y >= screen.visibleFrame.minY + 30,
+              point.y <= screen.visibleFrame.maxY - 30 else {
+            hoverSince = nil
+            hoverDisplay = nil
+            hoverArmed = true
+            return
+        }
+        guard hoverArmed, !isShown, !animating, NSEvent.pressedMouseButtons == 0,
+              settings.hoverAnyDisplay || targetScreen()?.minkDisplayID == screen.minkDisplayID else {
+            hoverSince = nil
+            return
+        }
+        if hoverDisplay != screen.minkDisplayID { hoverSince = nil; hoverDisplay = screen.minkDisplayID }
+        if let since = hoverSince, Date.now.timeIntervalSince(since) >= settings.hoverDelay {
+            hoverSince = nil
+            hoverArmed = false
+            show(on: screen)
+        } else if hoverSince == nil { hoverSince = .now }
     }
 
     private func resizeForMode() {
-        guard isShown, let panel else { return }
-        let frame = frames(on: panel.screen ?? targetScreen()).shown
+        guard isShown, let panel, let screen = panel.screen ?? targetScreen() else { return }
+        let frame = frames(on: screen).shown
         guard frame != resizeTarget else { return }
         resizeTarget = frame
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if animationScale == 0 {
             panel.setFrame(frame, display: true)
         } else {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.22
+                context.duration = 0.22 * animationScale
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 panel.animator().setFrame(frame, display: true)
             }
@@ -187,10 +267,10 @@ final class PanelController {
     /// Builds and renders the panel once, off screen and invisible, shortly after launch,
     /// so the first open animates as smoothly as every later one.
     func prewarm() {
-        guard panel == nil else { return }
+        guard panel == nil, let screen = targetScreen() else { return }
         let p = makePanel()
         panel = p
-        p.setFrame(frames(on: targetScreen()).hidden, display: false)
+        p.setFrame(frames(on: screen).hidden, display: false)
         p.alphaValue = 0
         p.orderFrontRegardless()
         p.displayIfNeeded()
@@ -201,34 +281,46 @@ final class PanelController {
 
     func toggle() { isShown ? hide() : show() }
 
-    func show(page: Page? = nil) {
+    func show(page: Page? = nil) { show(page: page, on: nil) }
+
+    private func show(page: Page? = nil, on preferred: NSScreen?) {
         if let page { model.page = page }
         if isShown { panel?.makeKey(); return }
+        guard let screen = preferred ?? targetScreen() else { return }
+        if page == nil, let opening = Page.destination(settings.openingPage),
+           model.visiblePages.contains(opening) || opening == .settings || opening == .account { model.page = opening }
         let p = panel ?? makePanel()
         panel = p
+        configure(p)
         isShown = true
-        let f = frames(on: targetScreen())
+        transition += 1
+        let current = transition
+        shownDisplayID = screen.minkDisplayID
+        let f = frames(on: screen)
+        let scale = animationScale
         resizeTarget = f.shown
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        p.setFrame(reduce ? f.shown : f.hidden, display: false)
-        p.alphaValue = 0
+        p.setFrame(scale == 0 ? f.shown : f.hidden, display: false)
+        p.alphaValue = scale == 0 ? 1 : 0
         p.orderFrontRegardless()
         p.makeKey()
         model.panelDidShow()
         startMonitoring()
-        animating = true
+        animating = scale > 0
+        guard animating else { p.invalidateShadow(); return }
         probe.begin(p.contentView, label: "open")
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduce ? 0.15 : 0.34
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1) // fast out, gentle settle
+            ctx.duration = 0.34 * scale
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
             ctx.allowsImplicitAnimation = false
             p.animator().setFrame(f.shown, display: true)
             p.animator().alphaValue = 1
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                self?.animating = false
-                self?.probe.end()
+                guard let self, self.transition == current else { return }
+                self.animating = false
+                self.probe.end()
                 p.invalidateShadow()
+                self.relayout()
                 if ProcessInfo.processInfo.environment["MINK_DEBUG_VIEWS"] == "1" { Self.dumpScrollViews(p.contentView) }
             }
         })
@@ -237,21 +329,30 @@ final class PanelController {
     func hide() {
         guard isShown, let p = panel else { return }
         isShown = false
+        transition += 1
+        let current = transition
         stopMonitoring()
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        var target = p.frame
-        if !reduce { target.origin.x = (p.screen?.visibleFrame.minX ?? 0) - p.frame.width - 4 }
+        let scale = animationScale
+        if scale == 0 {
+            animating = false
+            p.orderOut(nil)
+            model.panelDidHide()
+            return
+        }
+        let screen = p.screen ?? NSScreen.screens.first { $0.minkDisplayID == shownDisplayID } ?? targetScreen()
+        let target = screen.map { frames(on: $0).hidden } ?? p.frame
+        animating = true
         probe.begin(p.contentView, label: "close")
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduce ? 0.12 : 0.24
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6) // accelerate away
+            ctx.duration = 0.24 * scale
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
             p.animator().setFrame(target, display: true)
             p.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                self?.probe.end()
-                // A show() during the close animation wins.
-                guard let self, !self.isShown else { return }
+                guard let self, self.transition == current, !self.isShown else { return }
+                self.animating = false
+                self.probe.end()
                 p.orderOut(nil)
                 self.model.panelDidHide()
             }
@@ -261,16 +362,29 @@ final class PanelController {
     // MARK: Dismissal and environment changes (only while shown)
 
     private func startMonitoring() {
-        // Clicks in other apps (global monitors only see events not meant for MINK).
-        // Mouse monitors need no Accessibility permission.
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hide() }
-        }
+        refreshOutsideMonitor()
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hide() }
+            MainActor.assumeIsolated {
+                guard let self, !self.settings.allSpaces else { return }
+                self.hide()
+            }
         }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.relayout() }
+        }
+    }
+
+    private func refreshOutsideMonitor() {
+        if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor); self.outsideMonitor = nil }
+        guard isShown, !settings.pinned, settings.dismissOutside else { return }
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.panel?.attachedSheet == nil, NSApp.modalWindow == nil,
+                      !(NSApp.keyWindow is NSColorPanel), self.model.composer == nil,
+                      self.model.bulkTaskRequest == nil, self.model.calendarExportRequest == nil,
+                      self.model.focusHistoryTarget == nil, self.shell?.commandWindowVisible != true else { return }
+                self.hide()
+            }
         }
     }
 
@@ -286,7 +400,8 @@ final class PanelController {
     /// Displays added, removed or rearranged, or the Dock moved: stay on a valid screen.
     private func relayout() {
         guard isShown, !animating, let p = panel else { return }
-        let screen = p.screen.flatMap { s in NSScreen.screens.contains(s) ? s : nil } ?? targetScreen()
+        guard let screen = NSScreen.screens.first(where: { $0.minkDisplayID == shownDisplayID }) ?? targetScreen() else { return }
+        shownDisplayID = screen.minkDisplayID
         let frame = frames(on: screen).shown
         resizeTarget = frame
         p.setFrame(frame, display: true)

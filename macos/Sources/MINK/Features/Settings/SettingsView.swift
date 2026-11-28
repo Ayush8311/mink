@@ -120,7 +120,7 @@ struct SettingsView: View {
                         }
                         note("These bindings work while MINK is running, including when its windows are closed.")
                     }
-                    ForEach(["Application", "Navigation", "Tasks", "Calendar", "Habits", "Settings"], id: \.self) { title in
+                    ForEach(["Application", "Navigation", "Tasks", "Calendar", "Habits", "Focus", "Panel", "Settings"], id: \.self) { title in
                         group(title) {
                             ForEach(ShortcutAction.allCases.filter { $0.group == title }) { action in
                                 HStack {
@@ -148,11 +148,6 @@ struct SettingsView: View {
                     }
 
                 case .general:
-                    group("Menu bar") {
-                        SettingToggle("Show MINK in menu bar", isOn: Binding(get: { prefs.showInMenuBar }, set: { shell.setMenuBar($0) }))
-                        note("Click the icon to open MINK; right-click for Today, Tasks, Settings and Quit.")
-                    }
-
                     group("Quick Capture") {
                         @Bindable var local = prefs
                         SettingToggle("Interpret dates and task attributes in new tasks", isOn: $local.parseTaskInput)
@@ -198,6 +193,12 @@ struct SettingsView: View {
                         note("New reminders use the scheduled time. Reminder preferences sync with your account. macOS notification permission applies to this Mac.")
                     }
 
+                case .panelWindow:
+                    group("Panel & Window") { PanelSettingsView() }
+                case .menuBar:
+                    group("Menu Bar") { MenuBarSettingsView() }
+                case .focus:
+                    group("Focus") { FocusSettings() }
                 case .calendar:
                     group("Calendar") { CalendarSettings(panel: panel) }
                 case .layout:

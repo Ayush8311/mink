@@ -21,6 +21,8 @@ final class CommandWindows: NSObject, NSWindowDelegate {
 
     init(shell: Shell) { self.shell = shell }
 
+    var isVisible: Bool { panel?.isVisible == true }
+
     var target: ComposerRequest.Target {
         let source = panel != nil ? previousWindow : NSApp.keyWindow
         if source is MinkPanel { return .panel }

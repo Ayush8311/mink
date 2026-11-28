@@ -318,6 +318,7 @@ struct TaskCalendarMenu: View {
         Button("Duplicate…") { model.duplicateTask(task, target: composerTarget) }
         TaskChecklistActions(task: task)
         AppleCalendarTaskAction(task: task)
+        FocusTaskActions(task: task)
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         Menu("Move to") {
             let base = task.dueDate ?? model.today

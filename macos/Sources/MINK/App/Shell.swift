@@ -15,11 +15,13 @@ final class Shell {
     @ObservationIgnored private var commandWindows: CommandWindows!
     @ObservationIgnored private var globalHotKeys: [GlobalCommand: HotKey] = [:]
     private(set) var globalShortcutErrors: [GlobalCommand: String] = [:]
+    @ObservationIgnored private var miniTimer: FocusMiniTimer!
     @ObservationIgnored private var statusItem: StatusItemController!
     @ObservationIgnored private(set) var window: MainWindowController!
     private(set) var shortcutError: String?
     private(set) var openAtLogin = SMAppService.mainApp.status == .enabled
     var recordingShortcut = false
+    var commandWindowVisible: Bool { commandWindows.isVisible }
     @ObservationIgnored private var keyboardMonitor: Any?
 
     init(model: AppModel) {
@@ -34,17 +36,20 @@ final class Shell {
             .capture: HotKey(identifier: 3) { [weak self] in self?.openCapture() },
         ]
         hotKey = HotKey { [weak self] in self?.panel.toggle() }
-        statusItem = StatusItemController(toggle: { [weak self] in self?.panel.toggle() },
+        miniTimer = FocusMiniTimer(model: model) { [weak self] in self?.showWindow(page: .today) }
+        statusItem = StatusItemController(model: model, toggle: { [weak self] in self?.panel.toggle() },
                                           open: { [weak self] page in self?.panel.show(page: page) },
                                           openWindow: { [weak self] in self?.showWindow() },
                                           capture: { [weak self] in self?.openCapture() },
-                                          palette: { [weak self] in self?.commandWindows.openPalette() })
+                                          palette: { [weak self] in self?.commandWindows.openPalette() },
+                                          pin: { [weak self] in self?.panel.togglePin() })
     }
 
     func start() {
         applyShortcut()
         applyGlobalCommands()
-        statusItem.setVisible(model.prefs.showInMenuBar)
+        panel.applyPreferences()
+        observeNativeDisplay()
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
             guard let self, !self.recordingShortcut else { return event }
             if event.type == .rightMouseDown {
@@ -63,6 +68,17 @@ final class Shell {
             return self.runShortcut(action, in: event.window) ? nil : event
         }
     }
+
+    private func observeNativeDisplay() {
+        withObservationTracking {
+            statusItem.refresh()
+            miniTimer.refresh()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeNativeDisplay() }
+        }
+    }
+
+    func menuBarPreview(_ mode: MenuBarMode) -> String { statusItem.displayText(mode: mode) }
 
     // MARK: Shortcut
 
@@ -179,6 +195,13 @@ final class Shell {
         case .newHabit where model.settings.sections.showsHabits:
             select(.habits)
             model.newHabitTarget = target
+        case .focusStart where model.focus.canStart: model.startFocus()
+        case .focusPause where model.focus.active != nil:
+            if model.focus.isRunning { model.focus.pause() } else { model.focus.resume() }
+        case .focusHistory:
+            select(.today)
+            model.focusHistoryTarget = target
+        case .panelPin: panel.togglePin()
         case .panelMode:
             if !panel.isShown { panel.show() }
             model.togglePanelMode()
@@ -303,7 +326,7 @@ final class Shell {
 
     /// The full application window (same data and state as the panel).
     func showWindow(page: Page? = nil) {
-        if panel.isShown { panel.hide() }
+        if panel.isShown && !model.prefs.panelOptions.pinned { panel.hide() }
         window.show(page: page)
     }
 

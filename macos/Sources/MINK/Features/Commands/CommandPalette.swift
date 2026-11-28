@@ -220,6 +220,29 @@ struct CommandPalette: View {
             if !shell.panel.isShown { shell.panel.show() }
             model.togglePanelMode()
         })
+        values.append(.init(id: "panel.pin", title: model.prefs.panelOptions.pinned ? "Unpin Panel" : "Pin Panel",
+                            group: "Navigation", symbol: "pin", keywords: "panel keep on top",
+                            shortcut: model.prefs.binding(for: .panelPin)) { shell.panel.togglePin() })
+        if model.focus.canStart {
+            values.append(.init(id: "focus.start", title: "Start Pomodoro", group: "Focus", symbol: "timer",
+                                keywords: "focus work countdown", shortcut: model.prefs.binding(for: .focusStart)) { model.startFocus(.pomodoro) })
+            values.append(.init(id: "focus.stopwatch", title: "Start Stopwatch", group: "Focus", symbol: "stopwatch",
+                                keywords: "focus work track time") { model.startFocus(.stopwatch) })
+        } else if model.focus.active != nil {
+            let running = model.focus.isRunning
+            values.append(.init(id: "focus.pause", title: running ? "Pause Focus" : "Resume Focus", group: "Focus",
+                                symbol: running ? "pause.circle" : "play.circle", shortcut: model.prefs.binding(for: .focusPause)) {
+                if running { model.focus.pause() } else { model.focus.resume() }
+            })
+            values.append(.init(id: "focus.stop", title: "Stop and Save Focus", group: "Focus", symbol: "stop.circle") {
+                model.focus.stop(save: true)
+            })
+        }
+        values.append(.init(id: "focus.history", title: "Focus History", group: "Focus", symbol: "clock.arrow.circlepath",
+                            keywords: "statistics recorded time", shortcut: model.prefs.binding(for: .focusHistory), disposition: .navigate) {
+            shell.navigateFromPalette(to: .today, target: target)
+            model.focusHistoryTarget = target
+        })
         values.append(.init(id: "calendar.today", title: "Calendar Today", group: "Calendar", symbol: "calendar",
                             keywords: "go to current date", shortcut: model.prefs.binding(for: .calendarToday), disposition: .navigate) {
             shell.openCalendar(target: target, date: model.today)
@@ -253,6 +276,14 @@ struct CommandPalette: View {
                     shell.navigateFromPalette(to: .tasks, target: target)
                     model.compose(target, task: task)
                 })
+            }
+            if model.focus.canStart && !task.isDone {
+                let title = "Start Focus on " + task.name
+                if query.score(title: title) != nil {
+                    values.append(.init(id: "focus.task." + task.id, title: title, group: "Focus", symbol: "timer", detail: list) {
+                        model.startFocus(task: task)
+                    })
+                }
             }
             for command in taskActions(task, detail: list, keywords: keywords) {
                 if query.score(title: command.title, keywords: command.keywords) != nil { values.append(command) }
