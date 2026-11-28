@@ -15,6 +15,7 @@ struct PanelTodayPage: View {
         let showsHabits = model.settings.sections.showsHabits
         let todays = TaskRules.todays(model.tasks, today: today)
         let pending = lingering.pending(todays)
+        let scope = pending.map(\.id)
         let open = todays.filter { !$0.isDone }.count
         let due = Stats.applicable(model.habits, model.completions, today)
         let doneHabits = due.filter { model.isDone($0.id, today) }.count
@@ -40,6 +41,7 @@ struct PanelTodayPage: View {
                                 model.quickAddToday(name, target: .panel)
                             }
                             SectionHeader("Tasks")
+                            TaskSelectionBar(scope: scope)
                             if pending.isEmpty {
                                 Card(padding: 0) {
                                     EmptyLine(symbol: "sun.max", text: todays.isEmpty ? "Nothing due today." : "All caught up for today.")
@@ -48,10 +50,11 @@ struct PanelTodayPage: View {
                                 LazyVStack(spacing: 4) {
                                     ForEach(pending) { task in
                                         TaskRowView(task: task, listName: task.listId.flatMap { names[$0] } ?? "General",
-                                                    lingering: lingering, editing: $editing, todayImplied: true)
+                                                    lingering: lingering, editing: $editing, todayImplied: true, selectionScope: scope)
                                             .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
                                     }
                                 }
+                                .taskSelectionKeyboard(scope: scope)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

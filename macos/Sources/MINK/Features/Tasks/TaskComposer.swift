@@ -35,7 +35,6 @@ struct TaskComposer: View {
     @State private var pickingDate = false
     @State private var error: String?
     @State private var loaded = false
-    @State private var confirmDelete = false
     @FocusState private var focus: Field?
     enum Field { case name, notes }
 
@@ -84,7 +83,7 @@ struct TaskComposer: View {
             if editing != nil {
                 Divider().overlay(W.border)
                 HStack {
-                    Button { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }.buttonStyle(PillStyle(kind: .dangerGhost, small: true))
+                    Button { if let editing { model.deleteTask(editing.id) }; close() } label: { Label("Delete", systemImage: "trash") }.buttonStyle(PillStyle(kind: .dangerGhost, small: true))
                     Spacer()
                     if let t = editing {
                         Button(t.isDone ? "Mark as not done" : "Mark as done") { model.setTaskDone(t.id, !t.isDone); close() }
@@ -98,9 +97,7 @@ struct TaskComposer: View {
         .frame(minHeight: 420, maxHeight: 640)
         .background(W.surface)
         .onAppear(perform: load)
-        .confirmationDialog("Delete “\(editing?.name ?? "")”?", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { if let t = editing { model.deleteTask(t.id) }; close() }
-        } message: { Text("You can undo right after.") }
+
     }
 
     // MARK: Parts

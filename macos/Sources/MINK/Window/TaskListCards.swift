@@ -48,22 +48,13 @@ struct TaskListCards: View {
             let completed = model.openCompletedCards.contains(id) ? tasks.filter(\.isDone) : []
             return (active + completed).map(\.id)
         }
-        let selected = model.selectedTaskIDs.intersection(scope)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Task Lists").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 IconButton(symbol: "folder.badge.plus", label: "New list") { name = ""; addingList = true }
             }
-            if selected.count > 1 {
-                HStack {
-                    Text("\(selected.count) selected").monospacedDigit()
-                    Spacer()
-                    Menu("Actions") { BulkTaskActions(ids: selected) }
-                    Button("Clear") { model.clearTaskSelection() }.buttonStyle(.borderless)
-                }
-                .font(.caption)
-            }
+            TaskSelectionBar(scope: scope)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(orderedIDs, id: \.self) { id in
@@ -83,13 +74,7 @@ struct TaskListCards: View {
                                         set: { model.taskCardScroll[target == .panel ? "panel" : "window"] = $0 }))
 
         }
-        .focusable()
-        .onKeyPress(keys: ["a"], phases: .down) { press in
-            guard press.modifiers == .command, !scope.isEmpty else { return .ignored }
-            model.selectTasks(scope)
-            return .handled
-        }
-        .onExitCommand { model.clearTaskSelection() }
+        .taskSelectionKeyboard(scope: scope)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(item: $coloringList) { list in
             VStack(alignment: .leading, spacing: 12) {
@@ -118,8 +103,9 @@ struct TaskListCards: View {
             Button("Cancel", role: .cancel) {}
             Button("Keep Tasks") { model.deleteList(list.id) }
             Button("Delete List and Tasks", role: .destructive) { model.deleteList(list.id, deletingTasks: true) }
-        } message: { _ in
-            Text("Kept tasks move to General.")
+        } message: { list in
+            let count = groups[list.id]?.count ?? 0
+            Text("Keep Tasks moves \(count) tasks to General. Delete List and Tasks removes them with the list.")
         }
     }
 
@@ -239,20 +225,7 @@ private struct TaskListCard: View {
                 .buttonStyle(.plain)
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 IconButton(symbol: "plus", label: "Add task to \(name)", action: compose)
-                Menu {
-                    if let management {
-                        Button("Rename…", action: management.rename)
-                        Button("Color…", action: management.color)
-                    }
-                    Button("Select Visible Tasks") { model.selectTasks(scope.filter(Set(tasks.map(\.id)).contains)) }
-                        .disabled(!tasks.contains { scope.contains($0.id) })
-                    if let moveUp { Button("Move Up", action: moveUp) }
-                    if let moveDown { Button("Move Down", action: moveDown) }
-                    if !completed.isEmpty {
-                        Button("Clear Completed", role: .destructive) { model.clearCompleted(Set(completed.map(\.id))) }
-                    }
-                    if let management { Button("Delete…", role: .destructive, action: management.delete) }
-                } label: {
+                Menu { listMenu(completed: completed) } label: {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -260,6 +233,7 @@ private struct TaskListCard: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 36)
+            .contextMenu { listMenu(completed: completed) }
             if expanded {
                 if active.isEmpty {
                     HStack {
@@ -305,6 +279,29 @@ private struct TaskListCard: View {
             if active { dragScroll.enter(key) } else { dragScroll.exit(key) }
         }
         .animation(motion, value: targeted)
+    }
+
+    @ViewBuilder
+    private func listMenu(completed: [TaskItem]) -> some View {
+        Button("Add Task…", action: compose)
+        Button(expanded ? "Collapse List" : "Expand List") {
+            withAnimation(motion) { model.toggleTaskCard(id, completed: false) }
+        }
+        if let management {
+            Button("Rename…", action: management.rename)
+            Button("Color…", action: management.color)
+        }
+        let taskIDs = Set(tasks.map(\.id))
+        let visible = scope.filter { taskIDs.contains($0) }
+        Button("Select Visible Tasks") { model.selectTasks(visible) }.disabled(visible.isEmpty)
+        if let moveUp { Button("Move Up", action: moveUp) }
+        if let moveDown { Button("Move Down", action: moveDown) }
+        if !completed.isEmpty {
+            Button("Clear Completed…", role: .destructive) {
+                model.bulkTaskRequest = .init(ids: Set(completed.map(\.id)), target: target, action: .delete)
+            }
+        }
+        if let management { Button("Delete List…", role: .destructive, action: management.delete) }
     }
 
     private func compose() {

@@ -81,7 +81,7 @@ struct WindowCalendarPage: View {
                                     header
                                     switch mode {
                                     case .month:
-                                        MonthTaskGrid(month: Dates.monthStart(selected), selected: selection)
+                                        MonthTaskGrid(month: Dates.monthStart(selected), selected: selection) { _ in modeRaw = CalMode.day.rawValue }
                                     case .week:
                                         TimelineView(days: Dates.weekDays(selected), selected: selection, onOpenDay: { _ in modeRaw = CalMode.day.rawValue })
                                     case .day:
@@ -312,6 +312,24 @@ struct TaskCalendarMenu: View {
             Divider()
             Button("Choose a date…") { model.compose(composerTarget, task: task) }
         }
+        Menu("Move to List") {
+            Button("General") { model.moveTask(task.id, toList: nil) }.disabled(task.listId == nil)
+            ForEach(model.lists) { list in
+                Button(list.displayName) { model.moveTask(task.id, toList: list.id) }.disabled(task.listId == list.id)
+            }
+        }
+        Menu("Priority") {
+            Button("None") {
+                model.changeTasks([task.id], action: .priority(nil), title: "Changed task priority", symbol: "flag")
+            }
+            .disabled(task.priority == nil)
+            ForEach(Priority.allCases) { priority in
+                Button(priority.label) {
+                    model.changeTasks([task.id], action: .priority(priority), title: "Changed task priority", symbol: "flag")
+                }
+                .disabled(task.priority == priority)
+            }
+        }
         Divider()
         Button("Delete", role: .destructive) { model.deleteTask(task.id) }
     }
@@ -325,12 +343,15 @@ struct MonthTaskGrid: View {
     @Environment(\.accentTokens) private var accent
     let month: String
     @Binding var selected: String
+    let onOpenDay: (String) -> Void
     @State private var target: String?
 
     var body: some View {
         let days = TaskCalendar.monthGrid(month)
         let byDay = TaskCalendar.byDay(model.tasks, days: days)
-        VStack(spacing: 0) {
+        let scope = days.flatMap { (byDay[$0] ?? []).prefix(3).map(\.id) }
+        return VStack(alignment: .leading, spacing: 0) {
+            TaskSelectionBar(scope: scope)
             HStack(spacing: 0) {
                 ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { d in
                     Text(d).font(.system(size: 11, weight: .semibold)).foregroundStyle(W.text3).frame(maxWidth: .infinity)
@@ -338,13 +359,14 @@ struct MonthTaskGrid: View {
             }
             .padding(.bottom, 6)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
-                ForEach(days, id: \.self) { day in cell(day, tasks: byDay[day] ?? []) }
+                ForEach(days, id: \.self) { day in cell(day, tasks: byDay[day] ?? [], scope: scope) }
             }
             .overlay(Rectangle().strokeBorder(W.border))
         }
+        .taskSelectionKeyboard(scope: scope)
     }
 
-    private func cell(_ day: String, tasks: [TaskItem]) -> some View {
+    private func cell(_ day: String, tasks: [TaskItem], scope: [String]) -> some View {
         let inMonth = Dates.sameMonth(day, month)
         let isToday = day == model.today
         let isSel = day == selected
@@ -359,7 +381,7 @@ struct MonthTaskGrid: View {
                 Spacer()
             }
             // Names only in month cells (times are in the tooltip, day panel and Week/Day).
-            ForEach(Array(shown)) { t in TaskChip(task: t, showTime: false) }
+            ForEach(Array(shown)) { t in TaskChip(task: t, showTime: false, selectionScope: scope) }
             if tasks.count > 3 {
                 Text("+\(tasks.count - 3) more").font(.system(size: 10, weight: .medium)).foregroundStyle(W.text2).padding(.leading, 4)
             }
@@ -373,6 +395,10 @@ struct MonthTaskGrid: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { selected = day; model.compose(composerTarget, date: day, listId: nil) }
         .onTapGesture { selected = day }
+        .contextMenu {
+            Button("New Task Here…") { selected = day; model.compose(composerTarget, date: day) }
+            Button("Open Day View") { selected = day; onOpenDay(day) }
+        }
         .dropDestination(for: TaskDrag.self) { ids, _ in
             let valid = TaskDrag.taskIDs(ids)
             guard !valid.isEmpty else { return false }
@@ -411,7 +437,14 @@ struct TimelineView: View {
     var body: some View {
         let byDay = TaskCalendar.byDay(model.tasks, days: days)
         let single = days.count == 1
-        VStack(spacing: 0) {
+        let scope = days.flatMap { day in
+            let tasks = byDay[day] ?? []
+            let untimed = tasks.filter { $0.dueTime == nil }
+            let limit = single ? (showAllDay ? untimed.count : 8) : 3
+            return untimed.prefix(limit).map(\.id) + tasks.filter { $0.dueTime != nil }.map(\.id)
+        }
+        return VStack(spacing: 0) {
+            TaskSelectionBar(scope: scope)
             // Day headers
             HStack(spacing: 0) {
                 Color.clear.frame(width: Self.gutter, height: 1)
@@ -438,7 +471,7 @@ struct TimelineView: View {
                     let untimed = (byDay[day] ?? []).filter { $0.dueTime == nil }
                     let limit = single ? (showAllDay ? untimed.count : 8) : 3
                     VStack(spacing: 2) {
-                        ForEach(untimed.prefix(limit)) { t in TaskChip(task: t, showTime: false, compact: !single) }
+                        ForEach(untimed.prefix(limit)) { t in TaskChip(task: t, showTime: false, compact: !single, selectionScope: scope) }
                         if untimed.count > limit {
                             Button("+\(untimed.count - limit) more") {
                                 if single { showAllDay = true }
@@ -498,7 +531,7 @@ struct TimelineView: View {
                         .background(DragScrollProbe(driver: dragScroll))
                         HStack(spacing: 0) {
                             Color.clear.frame(width: Self.gutter, height: Self.hour * 24)
-                            ForEach(days, id: \.self) { day in column(day, tasks: (byDay[day] ?? []).filter { $0.dueTime != nil }, wide: single) }
+                            ForEach(days, id: \.self) { day in column(day, tasks: (byDay[day] ?? []).filter { $0.dueTime != nil }, wide: single, scope: scope) }
                         }
                     }
                 }
@@ -511,9 +544,10 @@ struct TimelineView: View {
                 .onDisappear { dragScroll.stop() }
             }
         }
+        .taskSelectionKeyboard(scope: scope)
     }
 
-    private func column(_ day: String, tasks: [TaskItem], wide: Bool) -> some View {
+    private func column(_ day: String, tasks: [TaskItem], wide: Bool, scope: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(timeTarget?.day == day ? accent.soft.opacity(0.35) : (day == model.today ? accent.tint : .clear))
             if day == model.today {
@@ -534,7 +568,7 @@ struct TimelineView: View {
             GeometryReader { geometry in
                 ForEach(placements(tasks, wide: wide)) { placement in
                     let laneWidth = geometry.size.width / CGFloat(placement.laneCount)
-                    TaskChip(task: placement.task, showTime: wide, compact: !wide)
+                    TaskChip(task: placement.task, showTime: wide, compact: !wide, selectionScope: scope)
                         .frame(width: max(1, laneWidth - 2), alignment: .top)
                         .offset(x: laneWidth * CGFloat(placement.lane) + 1,
                                 y: CGFloat(placement.minute) / 60 * Self.hour)
@@ -550,6 +584,10 @@ struct TimelineView: View {
             model.compose(composerTarget, date: day, time: TaskCalendar.time(minutes: Int(p.y / Self.hour * 60), step: 15), listId: nil)
         }
         .onTapGesture { selected = day }
+        .contextMenu {
+            Button("New Task on This Date…") { selected = day; model.compose(composerTarget, date: day) }
+            if days.count > 1 { Button("Open Day View") { selected = day; onOpenDay(day) } }
+        }
         .onDrop(of: [TaskDrag.type], delegate: TimelineDropDelegate(day: day, hourHeight: Self.hour,
                                                                    proposal: $timeTarget,
                                                                    dragScroll: dragScroll) { drag, time in

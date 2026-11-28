@@ -40,9 +40,11 @@ struct TaskRowView: View {
     @Binding var editing: String?
     /// In views that only show today's tasks, "Today" is implied: show just the time.
     var todayImplied = false
+    var selectionScope: [String] = []
     @State private var hover = false
     @Environment(\.priorityTint) private var priorityTint
 
+    private var isSelected: Bool { !selectionScope.isEmpty && model.selectedTaskIDs.contains(task.id) }
     private var isEditing: Bool { editing == task.id }
 
     var body: some View {
@@ -56,9 +58,18 @@ struct TaskRowView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: priorityTint ? 14 : 11, style: .continuous))
-        .overlay { if priorityTint { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(W.border) } }
+        .overlay {
+            let outline = RoundedRectangle(cornerRadius: priorityTint ? 14 : 11, style: .continuous)
+            if isSelected { outline.strokeBorder(Color.accentColor, lineWidth: 2) }
+            else if priorityTint { outline.strokeBorder(W.border) }
+        }
         .onHover { hover = $0 }
-        .contextMenu { TaskMenu(task: task, editing: $editing) }
+        .contextMenu {
+            let group = model.selectedTaskIDs.intersection(selectionScope)
+            if isSelected && group.count > 1 { BulkTaskActions(ids: group) }
+            else { TaskMenu(task: task, editing: $editing) }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityElement(children: .contain)
     }
 
@@ -114,7 +125,15 @@ struct TaskRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.smooth(duration: 0.25)) { editing = isEditing ? nil : task.id } }
+            .onTapGesture {
+                let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+                if !selectionScope.isEmpty && (modifiers.contains(.command) || modifiers.contains(.shift)) {
+                    model.selectTask(task.id, in: selectionScope, extending: modifiers.contains(.shift))
+                } else {
+                    model.clearTaskSelection()
+                    withAnimation(.smooth(duration: 0.25)) { editing = isEditing ? nil : task.id }
+                }
+            }
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Edit")
 
@@ -162,11 +181,13 @@ struct PostponeItems: View {
 /// The task's context menu (also behind the "…" button).
 struct TaskMenu: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.calendarComposerTarget) private var target
     let task: TaskItem
     @Binding var editing: String?
 
     var body: some View {
         Button("Edit") { withAnimation(.smooth(duration: 0.25)) { editing = task.id } }
+        Button("Duplicate…") { model.duplicateTask(task, target: target) }
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         if !task.isDone {
             Menu("Postpone") { PostponeItems(task: task, editing: $editing) }

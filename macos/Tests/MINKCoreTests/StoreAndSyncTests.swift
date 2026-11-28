@@ -69,6 +69,52 @@ import Testing
         #expect(try await device.store.task(first)?.dueTime == "23:40")
     }
 
+    @Test func taskEditReplaysFieldsAndReminders() async throws {
+        let device = try Device(server: FakeSupabase())
+        let id = IDs.new()
+        let key = ReminderConfiguration.key(id, habit: false)
+        let reminders = ReminderConfiguration(enabled: true, reminders: [Reminder(kind: .thirtyMinutes)])
+        try await device.store.addTask(id: id, TaskFields(name: "Before"))
+        let fields = TaskFields(name: "After", dueDate: "2026-11-30", dueTime: "14:00")
+        let changes = try await device.store.changeTasks([id], action: .edit(fields, reminders: reminders))
+
+        #expect(try await device.store.snapshot().reminderConfigurations[key] == reminders)
+        try await device.store.replayTaskChanges(changes, undo: true)
+        #expect(try await device.store.task(id)?.name == "Before")
+        #expect(try await device.store.snapshot().reminderConfigurations[key]?.enabled == false)
+        try await device.store.replayTaskChanges(changes, undo: false)
+        #expect(try await device.store.task(id)?.name == "After")
+        #expect(try await device.store.snapshot().reminderConfigurations[key] == reminders)
+    }
+
+    @Test func restoringBulkDeletionRetainsLocalIdentifiersAndReminders() async throws {
+        let store = try MinkStore(path: ":memory:", seedDefaults: false, localOnly: true)
+        let first = IDs.new(), second = IDs.new()
+        let config = ReminderConfiguration(enabled: true, reminders: [Reminder()])
+        try await store.addTask(id: first, TaskFields(name: "A"), reminders: config)
+        try await store.addTask(id: second, TaskFields(name: "B"))
+
+        let removed = try await store.deleteTasks([first, second])
+        #expect(try await store.snapshot().tasks.isEmpty)
+        let restored = try await store.restoreDeletedTasks(removed)
+        #expect(Set(restored.map(\.id)) == [first, second])
+        #expect(try await store.snapshot().reminderConfigurations[ReminderConfiguration.key(first, habit: false)] == config)
+        try await store.deleteTasks([first, second], expected: restored)
+        #expect(try await store.snapshot().tasks.isEmpty)
+    }
+
+    @Test func replayOfCheckInRefusesAnUnavailableHabit() async throws {
+        let store = try MinkStore(path: ":memory:", today: { "2026-11-28" }, seedDefaults: false)
+        let habit = try #require(try await store.addHabit(HabitFields(name: "Read", icon: HabitOptions.defaultIcon, emoji: nil, color: HabitOptions.defaultColor, schedule: nil)))
+        #expect(try await store.changeCompletion(habit, day: "2026-11-28", done: true) == false)
+        try await store.replayCompletion(habit, day: "2026-11-28", expected: true, done: false)
+        try await store.replayCompletion(habit, day: "2026-11-28", expected: false, done: true)
+        try await store.deleteHabit(habit)
+        await #expect(throws: MinkStore.TaskChangeError.conflict) {
+            try await store.replayCompletion(habit, day: "2026-11-28", expected: true, done: false)
+        }
+    }
+
     @Test func stampsAlwaysMoveForward() async throws {
         let d = try Device(server: FakeSupabase())
         let id = IDs.new()

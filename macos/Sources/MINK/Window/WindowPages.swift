@@ -13,6 +13,7 @@ struct WindowTodayPage: View {
         let today = model.today
         let todays = TaskRules.todays(model.tasks, today: today)
         let pending = lingering.pending(todays)
+        let scope = pending.map(\.id)
         let open = todays.filter { !$0.isDone }.count
         let due = Stats.applicable(model.habits, model.completions, today)
         let done = due.filter { model.isDone($0.id, today) }.count
@@ -47,14 +48,16 @@ struct WindowTodayPage: View {
                         VStack(alignment: .leading, spacing: 12) {
                             WebSectionTitle(title: "Tasks", subtitle: todays.isEmpty ? "Nothing due today" : "\(open) to do · \(todays.count - open) done")
                             QuickAdd(placeholder: "Add a task for today", page: .today) { model.quickAddToday($0, target: .window) }
+                            TaskSelectionBar(scope: scope)
                             if pending.isEmpty {
                                 EmptyLine(symbol: "sun.max", text: todays.isEmpty ? "Tasks from any list dated today show up here." : "All caught up for today.")
                             } else {
                                 LazyVStack(spacing: 6) {
                                     ForEach(pending) { t in
-                                        TaskRowView(task: t, listName: t.listId.flatMap { names[$0] } ?? "General", lingering: lingering, editing: $editing, todayImplied: true)
+                                        TaskRowView(task: t, listName: t.listId.flatMap { names[$0] } ?? "General", lingering: lingering, editing: $editing, todayImplied: true, selectionScope: scope)
                                     }
                                 }
+                                .taskSelectionKeyboard(scope: scope)
                             }
                         }
                         .padding(24).webCard()

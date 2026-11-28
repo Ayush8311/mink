@@ -186,12 +186,13 @@ final class AppModel {
     private struct TaskHistoryEntry {
         let title: String
         let symbol: String
-        let changes: [MinkStore.TaskChange]
+        let replay: @MainActor (MinkStore, Bool) async throws -> Void
     }
 
     private var taskUndoHistory: [TaskHistoryEntry] = []
     private var taskRedoHistory: [TaskHistoryEntry] = []
     private var taskHistoryGeneration = 0
+    private var taskReplacementIDs: [String: String] = [:]
     private var taskHistoryWork: Task<Void, Never>?
     var canUndo: Bool { pendingUndo != nil || !taskUndoHistory.isEmpty }
     var canRedo: Bool { !taskRedoHistory.isEmpty }
@@ -224,7 +225,7 @@ final class AppModel {
         var opened: MinkStore?
         var failure: String?
         do {
-            opened = try MinkStore(path: Self.databasePath())
+            opened = try MinkStore(path: Self.databasePath(), localOnly: offline)
         } catch {
             // Never fall back to an empty database silently: say so and keep the file.
             failure = "MINK couldn't open its database: \(error)"
@@ -452,8 +453,16 @@ final class AppModel {
         }
     }
 
-    func addTask(_ fields: TaskFields, id: String = IDs.new(), reminders: ReminderConfiguration? = nil) { perform { try await $0.addTask(id: id, fields, reminders: reminders) } }
-    func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.updateTask(id, fields, reminders: reminders) } }
+    func addTask(_ fields: TaskFields, id: String = IDs.new(), reminders: ReminderConfiguration? = nil) {
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let item = try await store.createTaskForHistory(id: id, fields, reminders: reminders),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            self.registerTaskLifetime([item], deleted: false, title: "Created task", symbol: "plus.circle")
+        }
+    }
+    func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) {
+        changeTasks([id], action: .edit(fields, reminders: reminders), title: "Edited task", symbol: "pencil")
+    }
     func setTaskDone(_ id: String, _ done: Bool) {
         changeTasks([id], action: .completion(done), title: done ? "Completed task" : "Reopened task", symbol: "checkmark.circle")
     }
@@ -474,12 +483,19 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             let changes = try await store.changeTasks(ids, action: action)
             guard let self, self.taskHistoryGeneration == generation, !changes.isEmpty else { return }
-            let entry = TaskHistoryEntry(title: title, symbol: symbol, changes: changes)
-            self.taskUndoHistory.append(entry)
-            if self.taskUndoHistory.count > 50 { self.taskUndoHistory.removeFirst() }
-            self.taskRedoHistory.removeAll()
-            self.showUndo(title, symbol: symbol) { [weak self] in self?.replayTaskHistory(undo: true) }
+            self.registerHistory(title, symbol: symbol) { [weak self] store, undo in
+                try await store.replayTaskChanges(changes, undo: undo, replacementIDs: self?.taskReplacementIDs ?? [:])
+            }
         }
+    }
+
+    private func registerHistory(_ title: String, symbol: String,
+                                 replay: @escaping @MainActor (MinkStore, Bool) async throws -> Void) {
+        taskUndoHistory.append(TaskHistoryEntry(title: title, symbol: symbol, replay: replay))
+        if taskUndoHistory.count > 50 { taskUndoHistory.removeFirst() }
+        taskRedoHistory.removeAll()
+        taskChangeError = nil
+        showUndo(title, symbol: symbol) { [weak self] in self?.replayTaskHistory(undo: true) }
     }
 
     private func enqueueTaskHistory(_ work: @escaping @MainActor (MinkStore, Int) async throws -> Void) {
@@ -490,17 +506,23 @@ final class AppModel {
             await previous?.value
             guard let self, self.taskHistoryGeneration == generation else { return }
             do { try await work(store, generation) }
+            catch MinkStore.TaskChangeError.incompatibleReminders {
+                guard self.taskHistoryGeneration == generation else { return }
+                self.taskChangeError = "Relative reminders require a date and time on every selected task."
+            }
             catch MinkStore.TaskChangeError.mixedSchedule {
+                guard self.taskHistoryGeneration == generation else { return }
                 self.taskChangeError = "For a timeline drop, select tasks that already have dates and times. Month view can assign dates to a mixed group."
             }
             catch {
                 guard self.taskHistoryGeneration == generation else { return }
-                log.error("reversible task change failed")
-                self.taskChangeError = "The task change couldn’t be applied. A task or destination may have changed."
+                log.error("reversible change failed")
+                self.taskChangeError = "The change couldn’t be applied. An item or destination may have changed."
             }
         }
     }
 
+    var bulkTaskRequest: BulkTaskRequest?
     private(set) var selectedTaskIDs: Set<String> = []
     private var taskSelectionAnchor: String?
 
@@ -528,10 +550,12 @@ final class AppModel {
     var taskChangeError: String?
 
     private func clearTaskHistory() {
+        bulkTaskRequest = nil
         clearTaskSelection()
         taskHistoryGeneration += 1
         taskUndoHistory.removeAll()
         taskRedoHistory.removeAll()
+        taskReplacementIDs.removeAll()
         taskChangeError = nil
         dismissUndo()
     }
@@ -540,7 +564,7 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             guard let self, let entry = (undo ? self.taskUndoHistory : self.taskRedoHistory).last else { return }
             do {
-                try await store.replayTaskChanges(entry.changes, undo: undo)
+                try await entry.replay(store, undo)
             } catch {
                 if self.taskHistoryGeneration == generation {
                     if undo { self.taskUndoHistory.removeLast() }
@@ -563,12 +587,38 @@ final class AppModel {
     func reorderTasks(_ ids: [String]) { perform { try await $0.reorderTasks(ids) } }
     func clearCompleted(_ ids: Set<String>?) { perform { try await $0.clearCompletedTasks(ids) } }
 
-    func deleteTask(_ id: String) {
-        guard let store else { return }
-        Task {
-            guard let deleted = try? await store.deleteTask(id) else { return }
-            showUndo("Deleted “\(deleted.name)”", symbol: "trash") { [weak self] in
-                self?.perform { _ = try await $0.restoreTask(deleted) }
+    func deleteTask(_ id: String) { deleteTasks([id]) }
+
+    func deleteTasks(_ ids: Set<String>) {
+        enqueueTaskHistory { [weak self] store, generation in
+            let items = try await store.deleteTasks(ids)
+            guard let self, self.taskHistoryGeneration == generation, !items.isEmpty else { return }
+            let title = items.count == 1 ? "Deleted task" : "Deleted \(items.count) tasks"
+            self.registerTaskLifetime(items, deleted: true, title: title, symbol: "trash")
+        }
+    }
+
+    private func registerTaskLifetime(_ originals: [TaskItem], deleted: Bool, title: String, symbol: String) {
+        var items = originals
+        registerHistory(title, symbol: symbol) { [weak self] store, undo in
+            guard let self else { return }
+            let generation = self.taskHistoryGeneration
+            if undo == deleted {
+                let restored = try await store.restoreDeletedTasks(items)
+                guard self.taskHistoryGeneration == generation else { return }
+                for (old, new) in zip(items, restored) where old.id != new.id {
+                    let ancestors = self.taskReplacementIDs.filter { $0.value == old.id }.keys
+                    for ancestor in ancestors { self.taskReplacementIDs[ancestor] = new.id }
+                    self.taskReplacementIDs[old.id] = new.id
+                }
+                items = restored
+            } else {
+                let current = items.map { item -> TaskItem in
+                    var item = item
+                    item.id = self.taskReplacementIDs[item.id] ?? item.id
+                    return item
+                }
+                items = try await store.deleteTasks(Set(current.map(\.id)), expected: current)
             }
         }
     }
@@ -597,16 +647,26 @@ final class AppModel {
 
     func reorderTaskCards(_ ids: [String], generalIndex: Int, previousGeneralIndex: Int) {
         let oldIds = lists.map(\.id)
-        guard let store, ids != oldIds || generalIndex != previousGeneralIndex else { return }
-        Task {
-            do {
-                if ids != oldIds { try await store.reorderTaskLists(ids) }
-                prefs.d.set(generalIndex, forKey: "generalCardIndex")
-                showUndo("Reordered task lists", symbol: "arrow.up.arrow.down") { [weak self] in
-                    self?.prefs.d.set(previousGeneralIndex, forKey: "generalCardIndex")
-                    if ids != oldIds { self?.reorderLists(oldIds) }
+        guard ids != oldIds || generalIndex != previousGeneralIndex else { return }
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let self, self.prefs.d.integer(forKey: "generalCardIndex") == previousGeneralIndex else {
+                throw MinkStore.TaskChangeError.conflict
+            }
+            if ids != oldIds { try await store.replayTaskListOrder(expected: oldIds, order: ids) }
+            guard self.taskHistoryGeneration == generation else { return }
+            self.prefs.d.set(generalIndex, forKey: "generalCardIndex")
+            self.registerHistory("Reordered task lists", symbol: "arrow.up.arrow.down") { [weak self] store, undo in
+                guard let self, self.prefs.d.integer(forKey: "generalCardIndex") == (undo ? generalIndex : previousGeneralIndex) else {
+                    throw MinkStore.TaskChangeError.conflict
                 }
-            } catch { log.error("list reorder failed: \(String(describing: error), privacy: .public)") }
+                let generation = self.taskHistoryGeneration
+                if ids != oldIds {
+                    try await store.replayTaskListOrder(expected: undo ? ids : oldIds, order: undo ? oldIds : ids)
+                }
+                if self.taskHistoryGeneration == generation {
+                    self.prefs.d.set(undo ? previousGeneralIndex : generalIndex, forKey: "generalCardIndex")
+                }
+            }
         }
     }
 
@@ -625,10 +685,26 @@ final class AppModel {
     func reorderLists(_ ids: [String]) { perform { try await $0.reorderTaskLists(ids) } }
 
     func addHabit(_ f: HabitFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.addHabit(f, reminders: reminders) } }
-    func updateHabit(_ id: String, _ f: HabitFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.updateHabit(id, f, reminders: reminders) } }
+    func updateHabit(_ id: String, _ f: HabitFields, reminders: ReminderConfiguration? = nil) {
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let edit = try await store.editHabitForHistory(id, f, reminders: reminders),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            self.registerHistory("Edited habit", symbol: "pencil") { store, undo in
+                try await store.replayHabitEdit(edit, undo: undo)
+            }
+        }
+    }
     func deleteHabit(_ id: String) { perform { try await $0.deleteHabit(id) } }
     func reorderHabits(_ ids: [String]) { perform { try await $0.reorderHabits(ids) } }
-    func setCheckIn(_ habitId: String, day: String, done: Bool) { perform { try await $0.setCompletion(habitId, day: day, done: done) } }
+    func setCheckIn(_ habitId: String, day: String, done: Bool) {
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let previous = try await store.changeCompletion(habitId, day: day, done: done),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            self.registerHistory(done ? "Completed habit" : "Reopened habit", symbol: "checkmark.circle") { store, undo in
+                try await store.replayCompletion(habitId, day: day, expected: undo ? done : previous, done: undo ? previous : done)
+            }
+        }
+    }
 
     func setRetention(_ r: TaskRetention) { perform { try await $0.setSetting(AppSettings.taskRetentionKey, json: AppSettings.json(r.rawValue)) } }
     func setSections(_ s: Sections) { perform { try await $0.setSetting(AppSettings.sectionsKey, json: AppSettings.json(s.rawValue)) } }

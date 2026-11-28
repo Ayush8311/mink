@@ -28,9 +28,11 @@ struct RootView: View {
             }
         }
         .tint(shell.accent.resolved(model.prefs).base)
+        .environment(\.calendarComposerTarget, .panel)
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
         .environment(\.cardColors, reduceTransparency || model.prefs.glassIntensity == 0 ? .panelOpaque : .glass)
         .font(.system(size: 13))
+        .bulkTaskPresentation(target: .panel)
         .sheet(item: Binding(get: { model.composer?.target == .panel ? model.composer : nil }, set: { if $0 == nil { model.composer = nil } })) { request in
             TaskComposer(request: request) { model.composer = nil }.environment(model)
         }

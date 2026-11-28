@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BulkTaskActions: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.calendarComposerTarget) private var target
     let ids: Set<String>
 
     var body: some View {
@@ -26,6 +27,9 @@ struct BulkTaskActions: View {
                 Button(value.label) { priority(value) }
             }
         }
+        Button("Configure Reminders…") { model.bulkTaskRequest = .init(ids: ids, target: target, action: .reminders) }
+        Divider()
+        Button("Delete Tasks…", role: .destructive) { model.bulkTaskRequest = .init(ids: ids, target: target, action: .delete) }
     }
 
     private func move(_ id: String?, name: String) {
@@ -38,5 +42,121 @@ struct BulkTaskActions: View {
 
     private func apply(_ action: MinkStore.TaskChangeAction, title: String, symbol: String) {
         model.changeTasks(ids, action: action, title: title, symbol: symbol)
+    }
+}
+
+
+struct TaskSelectionBar: View {
+    @Environment(AppModel.self) private var model
+    let scope: [String]
+
+    var body: some View {
+        let selected = model.selectedTaskIDs.intersection(scope)
+        if selected.count > 1 {
+            HStack {
+                Text("\(selected.count) selected").monospacedDigit()
+                Spacer()
+                Menu("Actions") { BulkTaskActions(ids: selected) }
+                Button("Clear") { model.clearTaskSelection() }.buttonStyle(.borderless)
+            }
+            .font(.caption)
+        }
+    }
+}
+
+private struct TaskSelectionKeyboard: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let scope: [String]
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .onKeyPress(keys: ["a"], phases: .down) { press in
+                guard press.modifiers == .command, !scope.isEmpty else { return .ignored }
+                model.selectTasks(scope)
+                return .handled
+            }
+            .onExitCommand { model.clearTaskSelection() }
+    }
+}
+
+extension View {
+    func taskSelectionKeyboard(scope: [String]) -> some View {
+        modifier(TaskSelectionKeyboard(scope: scope))
+    }
+}
+
+
+struct BulkTaskRequest: Identifiable {
+    enum Action { case delete, reminders }
+    let id = UUID()
+    let ids: Set<String>
+    let target: ComposerRequest.Target
+    let action: Action
+}
+
+private struct BulkTaskPresentation: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let target: ComposerRequest.Target
+
+    private func request(_ action: BulkTaskRequest.Action) -> BulkTaskRequest? {
+        guard let request = model.bulkTaskRequest, request.target == target, request.action == action else { return nil }
+        return request
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Delete Selected Tasks?", isPresented: Binding(
+                get: { request(.delete) != nil },
+                set: { if !$0 && request(.delete) != nil { model.bulkTaskRequest = nil } }
+            ), presenting: request(.delete)) { captured in
+                Button("Cancel", role: .cancel) {}
+                Button("Delete \(captured.ids.count) Tasks", role: .destructive) { model.deleteTasks(captured.ids) }
+            } message: { captured in
+                Text("This removes \(captured.ids.count) tasks and cancels their pending reminders. You can undo this during this session.")
+            }
+            .sheet(item: Binding(
+                get: { request(.reminders) },
+                set: { if $0 == nil && request(.reminders) != nil { model.bulkTaskRequest = nil } }
+            )) { request in
+                BulkReminderForm(request: request).environment(model)
+            }
+    }
+}
+
+private struct BulkReminderForm: View {
+    @Environment(AppModel.self) private var model
+    @State private var configuration = ReminderConfiguration()
+    let request: BulkTaskRequest
+
+    private var hasTaskTime: Bool {
+        let tasks = model.tasks.filter { request.ids.contains($0.id) }
+        return tasks.count == request.ids.count && tasks.allSatisfy { $0.dueDate != nil && $0.dueTime != nil }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Reminders for \(request.ids.count) Tasks").font(.headline)
+            Text("Save replaces the reminder configuration for every selected task.").font(.caption).foregroundStyle(.secondary)
+            ReminderEditor(configuration: $configuration, hasTaskTime: hasTaskTime)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.bulkTaskRequest = nil }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    model.changeTasks(request.ids, action: .reminders(configuration), title: "Updated task reminders", symbol: "bell")
+                    model.bulkTaskRequest = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(configuration.enabled && !hasTaskTime && configuration.reminders.contains { $0.kind != .absolute })
+            }
+        }
+        .padding(20)
+        .frame(width: 390)
+    }
+}
+
+extension View {
+    func bulkTaskPresentation(target: ComposerRequest.Target) -> some View {
+        modifier(BulkTaskPresentation(target: target))
     }
 }

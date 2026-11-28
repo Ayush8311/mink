@@ -26,6 +26,7 @@ public actor MinkStore {
     let db: SQLiteDB
     let clock: @Sendable () -> Int64
     let today: @Sendable () -> String
+    private let localOnly: Bool
     private var batchingTaskChanges = false
     private var onChange: (@Sendable (StoreChange) -> Void)?
 
@@ -37,7 +38,8 @@ public actor MinkStore {
         path: String,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         today: @escaping @Sendable () -> String = { Dates.todayKey() },
-        seedDefaults: Bool = true
+        seedDefaults: Bool = true,
+        localOnly: Bool = false
     ) throws {
         let database = try SQLiteDB(path: path)
         let fresh = database.userVersion == 0
@@ -51,6 +53,7 @@ public actor MinkStore {
         db = database
         self.clock = clock
         self.today = today
+        self.localOnly = localOnly
     }
 
     public func setOnChange(_ handler: @escaping @Sendable (StoreChange) -> Void) { onChange = handler }
@@ -240,6 +243,44 @@ public actor MinkStore {
         try touched(.habits)
     }
 
+    public struct HabitEdit: Sendable {
+        let before: HabitEntity
+        let after: HabitEntity
+        let remindersBefore: ReminderConfiguration?
+        let remindersAfter: ReminderConfiguration?
+    }
+
+    public func editHabitForHistory(_ id: String, _ fields: HabitFields, reminders: ReminderConfiguration?) throws -> HabitEdit? {
+        guard let before = try getHabit(id), !before.deleted else { return nil }
+        let remindersBefore = try reminders.map { _ in try reminderConfiguration(id, habit: true) }
+        try updateHabit(id, fields, reminders: reminders)
+        guard let after = try getHabit(id) else { return nil }
+        let remindersAfter = try reminders.map { _ in try reminderConfiguration(id, habit: true) }
+        guard before.domain != after.domain || remindersBefore != remindersAfter else { return nil }
+        return HabitEdit(before: before, after: after,
+                         remindersBefore: remindersBefore != remindersAfter ? remindersBefore : nil,
+                         remindersAfter: remindersBefore != remindersAfter ? remindersAfter : nil)
+    }
+
+    public func replayHabitEdit(_ edit: HabitEdit, undo: Bool) throws {
+        let expected = undo ? edit.after : edit.before
+        let expectedReminders = undo ? edit.remindersAfter : edit.remindersBefore
+        var destination = undo ? edit.before : edit.after
+        try db.transaction {
+            guard let current = try getHabit(expected.id), !current.deleted, current.domain == expected.domain else {
+                throw TaskChangeError.conflict
+            }
+            if let expectedReminders, try reminderConfiguration(expected.id, habit: true) != expectedReminders {
+                throw TaskChangeError.conflict
+            }
+            destination.updatedAt = stamp(current.updatedAt)
+            destination.dirty = true
+            try Self.writeHabit(db, destination)
+            try writeReminders(undo ? edit.remindersBefore : edit.remindersAfter, id: expected.id, habit: true)
+        }
+        try touched(.habits)
+    }
+
     /// Removes the habit; its check-ins stay recorded (hidden with it).
     public func deleteHabit(_ id: String) throws {
         guard var h = try getHabit(id), !h.deleted else { return }
@@ -269,6 +310,23 @@ public actor MinkStore {
         try touched(.habits)
     }
 
+    /// Returns the prior state for a reversible check-in.
+    public func changeCompletion(_ habitId: String, day: String, done: Bool) throws -> Bool? {
+        guard Dates.isDateKey(day), day <= today(), let habit = try getHabit(habitId), !habit.deleted else { return nil }
+        let previous = try getCompletion(habitId, day)?.done ?? false
+        guard previous != done else { return nil }
+        try setCompletion(habitId, day: day, done: done)
+        return previous
+    }
+
+    public func replayCompletion(_ habitId: String, day: String, expected: Bool, done: Bool) throws {
+        guard let habit = try getHabit(habitId), !habit.deleted,
+              (try getCompletion(habitId, day)?.done ?? false) == expected,
+              try changeCompletion(habitId, day: day, done: done) != nil else {
+            throw TaskChangeError.conflict
+        }
+    }
+
     public func toggleCompletion(_ habitId: String, day: String) throws {
         let done = try getCompletion(habitId, day)?.done ?? false
         try setCompletion(habitId, day: day, done: !done)
@@ -296,18 +354,29 @@ public actor MinkStore {
         return added
     }
 
+    public func createTaskForHistory(id: String, _ fields: TaskFields, reminders: ReminderConfiguration?) throws -> TaskItem? {
+        guard try addTask(id: id, fields, reminders: reminders) else { return nil }
+        return try task(id)
+    }
+
     public func updateTask(_ id: String, _ fields: TaskFields, reminders: ReminderConfiguration? = nil) throws {
         guard var t = try getTask(id), !t.deleted else { return }
+        let original = t
         let clean = TaskRules.normalise(fields)
         guard !clean.name.isEmpty else { return }
         t.listId = try clean.listId.flatMap { try listExists($0) ? $0 : nil }
         t.name = clean.name; t.notes = clean.notes; t.dueDate = clean.dueDate; t.dueTime = clean.dueTime
-        t.priority = clean.priority?.rawValue; t.updatedAt = stamp(t.updatedAt); t.dirty = true
-        try db.transaction {
-            try Self.writeTask(db, t)
-            try writeReminders(reminders, id: id, habit: false)
+        t.priority = clean.priority?.rawValue
+        let changed = t != original
+        let reminderChanged = try db.transaction {
+            if changed {
+                t.updatedAt = stamp(t.updatedAt)
+                t.dirty = true
+                try Self.writeTask(db, t)
+            }
+            return try writeReminders(reminders, id: id, habit: false)
         }
-        try touched(.tasks)
+        if changed || reminderChanged { try touched(.tasks) }
     }
 
     public enum TaskScheduleDestination: Sendable {
@@ -364,7 +433,7 @@ public actor MinkStore {
     }
 
     public enum TaskChangeError: Error {
-        case taskUnavailable, listUnavailable, invalidSchedule, mixedSchedule, conflict
+        case taskUnavailable, listUnavailable, invalidSchedule, mixedSchedule, incompatibleReminders, conflict
     }
 
     public enum TaskChangeAction: Sendable {
@@ -373,11 +442,15 @@ public actor MinkStore {
         case schedule(TaskScheduleDestination)
         case shiftSchedule(anchor: String, day: String, time: String)
         case priority(Priority?)
+        case edit(TaskFields, reminders: ReminderConfiguration?)
+        case reminders(ReminderConfiguration)
     }
 
     public struct TaskChange: Sendable {
         let before: TaskItem
         let after: TaskItem
+        let remindersBefore: ReminderConfiguration?
+        let remindersAfter: ReminderConfiguration?
     }
 
     /// Validates the entire selection before applying any changes.
@@ -400,6 +473,11 @@ public actor MinkStore {
                 }
                 minuteShift = (Dates.number(day) - Dates.number(oldDay)) * 1440
                     + TaskCalendar.minutes(time) - TaskCalendar.minutes(oldTime)
+            case .reminders(let configuration):
+                let needsTime = configuration.enabled && configuration.reminders.contains { $0.kind != .absolute }
+                if needsTime && originals.contains(where: { $0.dueDate == nil || $0.dueTime == nil }) {
+                    throw TaskChangeError.incompatibleReminders
+                }
             case .list(let id):
                 if let id, try !listExists(id) { throw TaskChangeError.listUnavailable }
             case .schedule(let destination):
@@ -413,7 +491,17 @@ public actor MinkStore {
             default: break
             }
             return try originals.compactMap { original -> TaskChange? in
+                let remindersBefore: ReminderConfiguration?
                 switch action {
+                case .edit(_, .some), .reminders: remindersBefore = try reminderConfiguration(original.id, habit: false)
+                default: remindersBefore = nil
+                }
+                switch action {
+                case .edit(let fields, let reminders):
+                    let clean = TaskRules.normalise(fields)
+                    if let list = clean.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
+                    try updateTask(original.id, clean, reminders: reminders)
+                case .reminders(let configuration): try writeReminders(configuration, id: original.id, habit: false)
                 case .completion(let done): try setTaskCompleted(original.id, done)
                 case .list(let id): try moveTask(original.id, toList: id)
                 case .schedule(let destination): try moveTaskSchedule(original.id, to: destination)
@@ -435,8 +523,12 @@ public actor MinkStore {
                     try Self.writeTask(db, row)
                     try touched(.tasks)
                 }
-                guard let updated = try task(original.id), original != updated else { return nil }
-                return TaskChange(before: original, after: updated)
+                let remindersAfter = try remindersBefore.map { _ in try reminderConfiguration(original.id, habit: false) }
+                guard let updated = try task(original.id), original != updated || remindersBefore != remindersAfter else { return nil }
+                let changedReminders = remindersBefore != remindersAfter
+                return TaskChange(before: original, after: updated,
+                                  remindersBefore: changedReminders ? remindersBefore : nil,
+                                  remindersAfter: changedReminders ? remindersAfter : nil)
             }
         }
         if !changes.isEmpty { try touched(.tasks) }
@@ -445,18 +537,28 @@ public actor MinkStore {
 
     /// A changed task blocks replay of the entire group. Acknowledging a sync push only
     /// changes metadata, so it does not invalidate the operation.
-    public func replayTaskChanges(_ changes: [TaskChange], undo: Bool) throws {
+    public func replayTaskChanges(_ changes: [TaskChange], undo: Bool, replacementIDs: [String: String] = [:]) throws {
+        func resolve(_ task: TaskItem) -> TaskItem {
+            var task = task
+            task.id = replacementIDs[task.id] ?? task.id
+            return task
+        }
         try db.transaction {
             for change in changes {
-                let expected = undo ? change.after : change.before
+                let expected = resolve(undo ? change.after : change.before)
                 guard try task(expected.id) == expected else { throw TaskChangeError.conflict }
-                let destination = undo ? change.before : change.after
+                if let reminders = undo ? change.remindersAfter : change.remindersBefore {
+                    guard try reminderConfiguration(expected.id, habit: false) == reminders else { throw TaskChangeError.conflict }
+                }
+                let destination = resolve(undo ? change.before : change.after)
                 if let list = destination.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
             }
             for change in changes {
-                let destination = undo ? change.before : change.after
+                let destination = resolve(undo ? change.before : change.after)
                 guard var row = try getTask(destination.id) else { throw TaskChangeError.taskUnavailable }
                 row.listId = destination.listId
+                row.name = destination.name
+                row.notes = destination.notes
                 row.dueDate = destination.dueDate
                 row.dueTime = destination.dueTime
                 row.priority = destination.priority?.rawValue
@@ -464,6 +566,9 @@ public actor MinkStore {
                 row.updatedAt = stamp(row.updatedAt)
                 row.dirty = true
                 try Self.writeTask(db, row)
+                if let reminders = undo ? change.remindersBefore : change.remindersAfter {
+                    try writeReminders(reminders, id: destination.id, habit: false)
+                }
             }
         }
         if !changes.isEmpty { try touched(.tasks) }
@@ -486,6 +591,51 @@ public actor MinkStore {
         try Self.writeTask(db, t)
         try touched(.tasks)
         return before
+    }
+
+    /// Deletes all selected tasks as one write. Replay of a deletion requires the
+    /// restored tasks to still match their recorded state.
+    public func deleteTasks(_ ids: Set<String>, expected: [TaskItem]? = nil) throws -> [TaskItem] {
+        let originals = try db.transaction {
+            batchingTaskChanges = true
+            defer { batchingTaskChanges = false }
+            let items = try ids.sorted().map { id in
+                guard let task = try self.task(id) else { throw TaskChangeError.taskUnavailable }
+                return task
+            }
+            if let expected, Set(expected) != Set(items) { throw TaskChangeError.conflict }
+            for task in items { try deleteTask(task.id) }
+            return items
+        }
+        if !originals.isEmpty { try touched(.tasks) }
+        return originals
+    }
+
+    public func restoreDeletedTasks(_ originals: [TaskItem]) throws -> [TaskItem] {
+        let restored = try db.transaction {
+            batchingTaskChanges = true
+            defer { batchingTaskChanges = false }
+            return try originals.map { task -> TaskItem in
+                guard var row = try getTask(task.id), row.deleted, row.domain == task else {
+                    throw TaskChangeError.conflict
+                }
+                if let list = task.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
+                let id: String
+                if localOnly {
+                    row.deleted = false
+                    row.updatedAt = stamp(row.updatedAt)
+                    row.dirty = true
+                    try Self.writeTask(db, row)
+                    id = task.id
+                } else {
+                    id = try restoreTask(task)
+                }
+                guard let item = try self.task(id) else { throw TaskChangeError.conflict }
+                return item
+            }
+        }
+        if !restored.isEmpty { try touched(.tasks) }
+        return restored
     }
 
     /// Undo of a deletion: deletions are permanent once synced, so the task comes back
@@ -597,17 +747,30 @@ public actor MinkStore {
         try touched(.tasks)
     }
 
+    public func replayTaskListOrder(expected: [String], order: [String]) throws {
+        guard try activeLists().map(\.id) == expected else { throw TaskChangeError.conflict }
+        try reorderTaskLists(order)
+    }
+
     // MARK: Settings
 
-    private func writeReminders(_ configuration: ReminderConfiguration?, id: String, habit: Bool) throws {
-        guard let configuration else { return }
+    private func reminderConfiguration(_ id: String, habit: Bool) throws -> ReminderConfiguration {
+        let key = ReminderConfiguration.key(id, habit: habit)
+        guard let value = try getSetting(key)?.value else { return .init() }
+        return (try? JSONDecoder().decode(ReminderConfiguration.self, from: Data(value.utf8))) ?? .init()
+    }
+
+    @discardableResult
+    private func writeReminders(_ configuration: ReminderConfiguration?, id: String, habit: Bool) throws -> Bool {
+        guard let configuration else { return false }
         let key = ReminderConfiguration.key(id, habit: habit)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let value = String(decoding: try encoder.encode(configuration), as: UTF8.self)
         let current = try getSetting(key)
-        guard current?.value != value, configuration.enabled || current != nil else { return }
+        guard current?.value != value, configuration.enabled || current != nil else { return false }
         try Self.writeSetting(db, SettingEntity(key: key, value: value, updatedAt: stamp(current?.updatedAt), dirty: true))
+        return true
     }
 
     /// `json` is the JSON value (e.g. `"\"2d\""` or `"true"`).

@@ -18,3 +18,11 @@
 - Next: finish 3A. Extend selection beyond task cards, verify keyboard selection and drag previews interactively, add transaction-backed bulk deletion and notification controls, extend Undo and Redo to task creation and editing and list and habit operations, complete duplication and contextual menus, then rerun the Dev build, tests and visual checks.
 - Existing task-deletion and list-reordering toast actions still use legacy one-shot history. Stable identity restoration across synchronized tombstones is unresolved. No claim of full 3A acceptance.
 - Milestones 3B through 3F are pending.
+
+### Second 3A checkpoint
+
+- Checkpoint `06b1f63` is on `origin/feature/phase-3`.
+- Expanded task history to cover creation, editing, deletion and bulk reminder configuration. Local-only restores preserve IDs. Devices with sync configured restore deleted tasks as copies because the existing tombstone contract is permanent, and session task history follows replacements.
+- Added habit edits, habit check-ins and task-list ordering to session history. Added selection in Today and calendar grids, confirmed bulk deletion, native task-list context menus and editable habit duplication. Habit duplication requires a unique name before the copy is saved.
+- Tests now include reminder history, stable local restoration, and check-in conflict handling. All 72 tests in 10 suites passed. The Dev release bundle built and passed strict signature verification. The snapshot helper now selects the Dev bundle on this branch and reports failed launches.
+- Remaining 3A work includes reversible list and habit creation, robust native keyboard scope and context-selection verification, and visual checks.

@@ -253,12 +253,16 @@ struct HabitFormSheet: View {
         guard !loaded else { return }
         loaded = true
         reminders = model.reminders(for: habit?.id, habit: true)
-        if let h = habit {
+        let source: Habit?
+        if case .duplicate(let id) = target {
+            source = model.habits.first { $0.id == id }
+            if let source { reminders = model.reminders(for: source.id, habit: true) }
+        } else { source = habit }
+        if let h = source {
             name = h.name; icon = h.icon; emoji = h.emoji; color = h.color
             days = Schedule.days(h.schedule)
-        } else {
-            nameFocused = true
         }
+        if habit == nil { nameFocused = true }
     }
 
     private func save() {

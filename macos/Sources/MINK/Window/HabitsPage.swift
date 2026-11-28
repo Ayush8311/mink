@@ -32,7 +32,7 @@ struct WindowHabitsPage: View {
                     HabitCalendarCard(cursor: cursor, forward: forward, mode: $local.habitWindowMode, reset: reset,
                                       onShiftMonth: shiftMonth, onToday: { go(model.today); reset += 1 },
                                       onShiftWeek: { go(Dates.addDays(cursor, $0 * 7)) },
-                                      onEdit: { form = .edit($0) }, onAdd: { form = .new })
+                                      onEdit: { form = .edit($0) }, onDuplicate: { form = .duplicate($0) }, onAdd: { form = .new })
                 }
             }
             if !model.habits.isEmpty {
@@ -78,7 +78,14 @@ enum CalendarMode: Hashable { case week, month }
 enum HabitFormTarget: Identifiable, Hashable {
     case new
     case edit(String)
-    var id: String { if case .edit(let id) = self { return id }; return "new" }
+    case duplicate(String)
+    var id: String {
+        switch self {
+        case .new: "new"
+        case .edit(let id): "edit." + id
+        case .duplicate(let id): "duplicate." + id
+        }
+    }
 }
 
 /// Website page frame: background, centred content up to 1240 pt, 24 pt padding.
@@ -227,6 +234,7 @@ struct HabitCalendarCard: View {
     let onToday: () -> Void
     let onShiftWeek: (Int) -> Void
     let onEdit: (String) -> Void
+    let onDuplicate: (String) -> Void
     let onAdd: () -> Void
 
     var body: some View {
@@ -262,7 +270,7 @@ struct HabitCalendarCard: View {
                 }
                 .padding(.bottom, 8)
             }
-            HabitGrid(days: days, wide: mode == .week, reset: reset, onEdit: onEdit)
+            HabitGrid(days: days, wide: mode == .week, reset: reset, onEdit: onEdit, onDuplicate: onDuplicate)
                 .id("\(mode)-\(days.first ?? "")")
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity), removal: .opacity))
 
@@ -292,6 +300,7 @@ struct HabitGrid: View {
     var scrollKey = "window"
     var reset = 0
     let onEdit: (String) -> Void
+    let onDuplicate: (String) -> Void
 
     @State private var offset: CGPoint = .zero
     @State private var initialFocus = true
@@ -437,6 +446,13 @@ struct HabitGrid: View {
                         .overlay(alignment: .bottom) { Divider() }
                         .contextMenu {
                             Button("Edit Habit") { onEdit(habit.id) }
+                            Button("Duplicate Habit…") { onDuplicate(habit.id) }
+                            if Schedule.isScheduled(habit.schedule, today) {
+                                let done = model.isDone(habit.id, today)
+                                Button(done ? "Mark Not Done Today" : "Mark Done Today") {
+                                    model.setCheckIn(habit.id, day: today, done: !done)
+                                }
+                            }
                             Button("Move Up") { moveHabit(habit.id, by: -1) }.disabled(habit.id == habits.first?.id)
                             Button("Move Down") { moveHabit(habit.id, by: 1) }.disabled(habit.id == habits.last?.id)
                         }
@@ -539,9 +555,8 @@ struct PanelHabitsPage: View {
             if model.habits.isEmpty {
                 EmptyLine(symbol: "leaf", text: "Add a habit to start tracking.")
             } else {
-                HabitGrid(days: days, wide: !expanded, compact: !expanded, maxHeight: expanded ? 420 : 635, scrollKey: "panel", reset: reset) {
-                    form = .edit($0)
-                }
+                HabitGrid(days: days, wide: !expanded, compact: !expanded, maxHeight: expanded ? 420 : 635, scrollKey: "panel", reset: reset,
+                          onEdit: { form = .edit($0) }, onDuplicate: { form = .duplicate($0) })
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             if expanded && !model.habits.isEmpty {
