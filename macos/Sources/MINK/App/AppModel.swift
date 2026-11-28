@@ -278,6 +278,7 @@ final class AppModel {
     private var taskRedoHistory: [TaskHistoryEntry] = []
     private var taskHistoryGeneration = 0
     private var taskReplacementIDs: [String: String] = [:]
+    private var habitReplacementIDs: [String: String] = [:]
     private var taskHistoryWork: Task<Void, Never>?
     var canUndo: Bool { pendingUndo != nil || !taskUndoHistory.isEmpty }
     var canRedo: Bool { !taskRedoHistory.isEmpty }
@@ -710,6 +711,7 @@ final class AppModel {
         taskUndoHistory.removeAll()
         taskRedoHistory.removeAll()
         taskReplacementIDs.removeAll()
+        habitReplacementIDs.removeAll()
         taskChangeError = nil
         dismissUndo()
     }
@@ -879,9 +881,18 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             guard let habit = try await store.createHabitForHistory(f, reminders: reminders),
                   let self, self.taskHistoryGeneration == generation else { return }
-            guard store.localOnly else { self.taskRedoHistory.removeAll(); return }
-            self.registerHistory("Created habit", symbol: "plus.circle") { store, undo in
-                try await store.replayHabitCreation(habit, undo: undo)
+            var current = habit
+            self.registerHistory("Created habit", symbol: "plus.circle") { [weak self] store, undo in
+                guard let self else { return }
+                let generation = self.taskHistoryGeneration
+                let result = try await store.replayHabitCreation(current, undo: undo)
+                guard generation == self.taskHistoryGeneration else { return }
+                if result.id != current.id {
+                    let ancestors = self.habitReplacementIDs.filter { $0.value == current.id }.keys
+                    for ancestor in ancestors { self.habitReplacementIDs[ancestor] = result.id }
+                    self.habitReplacementIDs[current.id] = result.id
+                }
+                current = result
             }
         }
     }
@@ -889,8 +900,8 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             guard let edit = try await store.editHabitForHistory(id, f, reminders: reminders),
                   let self, self.taskHistoryGeneration == generation else { return }
-            self.registerHistory("Edited habit", symbol: "pencil") { store, undo in
-                try await store.replayHabitEdit(edit, undo: undo)
+            self.registerHistory("Edited habit", symbol: "pencil") { [weak self] store, undo in
+                try await store.replayHabitEdit(edit, undo: undo, replacementID: self?.habitReplacementIDs[id])
             }
         }
     }
@@ -900,8 +911,8 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             guard let previous = try await store.changeCompletion(habitId, day: day, done: done),
                   let self, self.taskHistoryGeneration == generation else { return }
-            self.registerHistory(done ? "Completed habit" : "Reopened habit", symbol: "checkmark.circle") { store, undo in
-                try await store.replayCompletion(habitId, day: day, expected: undo ? done : previous, done: undo ? previous : done)
+            self.registerHistory(done ? "Completed habit" : "Reopened habit", symbol: "checkmark.circle") { [weak self] store, undo in
+                try await store.replayCompletion(self?.habitReplacementIDs[habitId] ?? habitId, day: day, expected: undo ? done : previous, done: undo ? previous : done)
             }
         }
     }
@@ -921,8 +932,8 @@ final class AppModel {
         enqueueTaskHistory { [weak self] store, generation in
             guard let change = try await store.changeHabitOccurrence(id, action: action),
                   let self, self.taskHistoryGeneration == generation else { return }
-            self.registerHistory(title, symbol: symbol) { store, undo in
-                try await store.replayHabitOccurrence(change, undo: undo)
+            self.registerHistory(title, symbol: symbol) { [weak self] store, undo in
+                try await store.replayHabitOccurrence(change, undo: undo, replacementID: self?.habitReplacementIDs[id])
             }
         }
     }
@@ -941,8 +952,8 @@ final class AppModel {
                         try await store.replayTaskChanges(changes, undo: undo)
                     }
                 case .habit(let id, let day):
-                    self.registerHistory("Completed habit", symbol: "checkmark.circle") { store, undo in
-                        try await store.replayCompletion(id, day: day, expected: undo, done: !undo)
+                    self.registerHistory("Completed habit", symbol: "checkmark.circle") { [weak self] store, undo in
+                        try await store.replayCompletion(self?.habitReplacementIDs[id] ?? id, day: day, expected: undo, done: !undo)
                     }
                 }
             }

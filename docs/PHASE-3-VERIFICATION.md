@@ -17,7 +17,7 @@ Phase 3 builds from the existing macOS 14+ SwiftUI and AppKit application. The i
 
 The panel and full window share a bounded, 50-entry session history. Mutation commands use the SQLite store actor. Group changes validate all rows and write in one transaction. Replay compares expected domain and reminder state against the store before stamping new writes for synchronization. Undo banners expire independently of the history. Account switches clear selection and history. Text editors retain AppKit’s native undo manager.
 
-Task restoration retains identity in local-only profiles. When sync is configured, restoring a permanent task tombstone creates a replacement ID and remaps session history and the device-local Calendar link. List lifetime operations and habit creation use reversible IDs in local-only profiles. The existing permanent tombstone contract governs synchronized list and habit lifetime operations.
+Task restoration retains identity in local-only profiles. When sync is configured, restoring a permanent task tombstone creates a replacement ID and remaps session history and the device-local Calendar link. List lifetime operations and habit creation preserve IDs in local-only profiles. Redo of synchronized habit creation uses a replacement ID and retains reminders. The existing permanent tombstone contract governs synchronized list lifetime operations.
 
 Command-click toggles items, Shift-click extends from an anchor, Command-A selects the active visible scope and Escape clears. Completion controls act independently. List moves preserve schedules and reminder configuration. Month assigns the target date while preserving clock times. A timed Week or Day group uses the dragged task as its anchor. Mixed groups and all-day group drops show the exact destinations and require confirmation. A preview becomes invalid when a source schedule changes before confirmation.
 
@@ -76,9 +76,9 @@ The nested SwiftPM sandbox was unavailable in the tool shell. Tests used `./scri
 
 ### Automated results and synthetic performance
 
-The final signed arm64 MINK Dev release build and strict signature verification passed on macOS 26.6.2. Swift ran 103 tests in 17 suites. The web ran 115 tests and passed build and distribution verification. Android ran 58 debug unit tests and passed lint and debug assembly. The Swift suite includes a version-1-shaped SQLite fixture and fake-server synchronization, account isolation, conflicts and repeat notification actions.
+The final signed arm64 MINK Dev release build and strict signature verification passed on macOS 26.6.2. Swift ran 104 tests in 17 suites. The web ran 115 tests and passed build and distribution verification. Android ran 58 debug unit tests and passed lint and debug assembly. The Swift suite includes a version-1-shaped SQLite fixture and fake-server synchronization, account isolation, conflicts and repeat notification actions.
 
-The baseline 10× fixture measured a 4.71 ms snapshot and 23.37 ms for week and streak statistics. The final run measured 4.76 ms and 23.20 ms on 120 habits, 8,100 check-ins and 800 tasks. The new yearly-heatmap fixture took 106.50 ms across 120 habits and exceptions, and the 800-item core ranking fixture took 19.02 ms. These single-run timings cover model work. Panel animation, hotkey latency and on-screen rendering still need desktop profiling.
+The baseline 10× fixture measured a 4.71 ms snapshot and 23.37 ms for week and streak statistics. The final run measured 4.88 ms and 23.69 ms on 120 habits, 8,100 check-ins and 800 tasks. The new yearly-heatmap fixture took 109.50 ms across 120 habits and exceptions, and the 800-item core ranking fixture took 8.64 ms. These single-run timings cover model work. Panel animation, hotkey latency and on-screen rendering still need desktop profiling.
 
 ### Desktop acceptance checklist
 
@@ -91,4 +91,4 @@ The baseline 10× fixture measured a 4.71 ms snapshot and 23.37 ms for week and 
 7. Use notifications in Dev with one disposable timed task and habit. Test all snooze durations, completion, repeated delivery, task deletion, habit skip/pause, opening the target and permissions. Check the due times and original reminder choices remain intact.
 8. Inspect Settings navigation, search and resets with VoiceOver, Reduce Motion and Reduce Transparency. Test light and dark appearances and glass at 0%, 40%, 100% and an intermediate value. Capture only the Dev app window.
 
-The tool session’s direct snapshot launch aborted and LaunchServices returned `kLSNoExecutableErr` for the signed bundle. Interactive, screenshot, multi-display, hardware sleep and actual system notification delivery checks remain open. The progress log records automated results and checkpoints. [Phase 3 progress](PHASE-3-PROGRESS.md)
+The direct snapshot launch aborted in AppKit application registration before MINK’s delegate ran, and LaunchServices returned `kLSNoExecutableErr` for the signed bundle. Interactive, screenshot, multi-display, hardware sleep and actual system notification delivery checks remain open. The progress log records automated results and checkpoints. [Phase 3 progress](PHASE-3-PROGRESS.md)

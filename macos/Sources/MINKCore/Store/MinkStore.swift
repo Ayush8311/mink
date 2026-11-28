@@ -30,7 +30,7 @@ public actor MinkStore {
     let db: SQLiteDB
     let clock: @Sendable () -> Int64
     let today: @Sendable () -> String
-    public nonisolated let localOnly: Bool
+    private let localOnly: Bool
     private var batchingTaskChanges = false
     private var onChange: (@Sendable (StoreChange) -> Void)?
 
@@ -287,19 +287,30 @@ public actor MinkStore {
         return try getHabit(id)?.domain
     }
 
-    public func replayHabitCreation(_ habit: Habit, undo: Bool) throws {
-        guard localOnly, var row = try getHabit(habit.id),
-              row.deleted != undo, row.domain == habit else { throw TaskChangeError.conflict }
-        if undo {
-            let completed = try db.query("SELECT 1 FROM completions WHERE habitId = ? AND done = 1 LIMIT 1",
-                                         .text(habit.id)) { $0.bool(0) }.first ?? false
-            guard !completed else { throw TaskChangeError.conflict }
+    public func replayHabitCreation(_ habit: Habit, undo: Bool) throws -> Habit {
+        let result = try db.transaction {
+            guard var row = try getHabit(habit.id), row.deleted != undo, row.domain == habit,
+                  try habitExceptions(habit.id) == habit.exceptions else { throw TaskChangeError.conflict }
+            if undo {
+                let completed = try db.query("SELECT 1 FROM completions WHERE habitId = ? AND done = 1 LIMIT 1",
+                                             .text(habit.id)) { $0.bool(0) }.first ?? false
+                guard !completed else { throw TaskChangeError.conflict }
+            } else if !localOnly {
+                let id = IDs.new()
+                if let old = try getSetting(ReminderConfiguration.key(habit.id, habit: true)) {
+                    let key = ReminderConfiguration.key(id, habit: true)
+                    try Self.writeSetting(db, SettingEntity(key: key, value: old.value, updatedAt: stamp(nil), dirty: true))
+                }
+                row.id = id
+            }
+            row.deleted = undo
+            row.updatedAt = stamp(row.updatedAt)
+            row.dirty = true
+            try Self.writeHabit(db, row)
+            return row.domain
         }
-        row.deleted = undo
-        row.updatedAt = stamp(row.updatedAt)
-        row.dirty = true
-        try Self.writeHabit(db, row)
         try touched(.habits)
+        return result
     }
 
     public struct HabitEdit: Sendable {
@@ -321,10 +332,12 @@ public actor MinkStore {
                          remindersAfter: remindersBefore != remindersAfter ? remindersAfter : nil)
     }
 
-    public func replayHabitEdit(_ edit: HabitEdit, undo: Bool) throws {
-        let expected = undo ? edit.after : edit.before
+    public func replayHabitEdit(_ edit: HabitEdit, undo: Bool, replacementID: String? = nil) throws {
+        var expected = undo ? edit.after : edit.before
+        expected.id = replacementID ?? expected.id
         let expectedReminders = undo ? edit.remindersAfter : edit.remindersBefore
         var destination = undo ? edit.before : edit.after
+        destination.id = expected.id
         try db.transaction {
             guard let current = try getHabit(expected.id), !current.deleted, current.domain == expected.domain else {
                 throw TaskChangeError.conflict
@@ -438,13 +451,14 @@ public actor MinkStore {
         return HabitExceptionChange(habitID: id, before: before, after: after)
     }
 
-    public func replayHabitOccurrence(_ change: HabitExceptionChange, undo: Bool) throws {
+    public func replayHabitOccurrence(_ change: HabitExceptionChange, undo: Bool, replacementID: String? = nil) throws {
+        let id = replacementID ?? change.habitID
         let expected = undo ? change.after : change.before
-        guard let habit = try getHabit(change.habitID), !habit.deleted,
-              try habitExceptions(change.habitID) == expected else {
+        guard let habit = try getHabit(id), !habit.deleted,
+              try habitExceptions(id) == expected else {
             throw TaskChangeError.conflict
         }
-        try writeHabitExceptions(undo ? change.before : change.after, id: change.habitID)
+        try writeHabitExceptions(undo ? change.before : change.after, id: id)
     }
 
     private func habitExceptions(_ id: String) throws -> HabitExceptions {

@@ -84,4 +84,10 @@
 - Final verification passed for 103 Swift tests in 17 suites, 115 web tests, web build and distribution checks, and the Android unit/lint/debug assembly workflow. The arm64 Dev bundle passed strict ad-hoc signature and Info.plist validation. The upgrade fixture preserved database IDs, check-ins, task status and reminders.
 - Final synthetic profile with 120 habits, 8,100 check-ins and 800 tasks measured a 4.76 ms snapshot and 23.20 ms for week and streak calculations. A fixture with 120 habits and exceptions took 106.50 ms to calculate a year off the UI actor. The core 800-item ranking fixture took 19.02 ms.
 - The latest snapshot run aborted and LaunchServices returned `kLSNoExecutableErr` with the signed executable present. Screenshots, VoiceOver, live permission and notification delivery, global keys from another app, sleep/wake, Spaces and multi-display acceptance remain unverified. Use the [verification report](PHASE-3-VERIFICATION.md) for exact desktop steps. No second setup audit is needed.
-- Remaining functional constraints include the permanent synchronized tombstone identity policy for habits and lists, English relative capture vocabulary, and existing clients treating the new macOS feature records as opaque data.
+- Remaining functional constraints include the permanent synchronized tombstone identity policy for lists, English relative capture vocabulary, and existing clients treating the new macOS feature records as opaque data.
+
+### Final history compatibility follow-up
+
+- Enabled undo and redo of habit creation when sync is configured. Redo uses a replacement ID consistent with permanent tombstones and retains reminders. Later session entries follow the replacement.
+- Crash diagnostics confirm the snapshot failure happens inside AppKit’s application registration before MINK’s delegate runs. The failure occurred at multiple checkpoints.
+- The follow-up passed 104 Swift tests in 17 suites. The final Dev bundle uses the same isolated build and signing workflow.

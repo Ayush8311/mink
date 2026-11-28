@@ -67,6 +67,26 @@ import Testing
         #expect(try await store.snapshot().tasks == updated)
     }
 
+    @Test func syncedHabitCreationReplaysWithoutRevivingATombstone() async throws {
+        let server = FakeSupabase()
+        let first = try Device(server: server), second = try Device(server: server)
+        try await first.signIn("a@x.com")
+        try await second.signIn("a@x.com")
+        let config = ReminderConfiguration(enabled: true, reminders: [.init()], habitTime: "08:00")
+        let fields = HabitFields(name: "Read", icon: "book", emoji: nil, color: "#abcabc", schedule: nil)
+        let original = try #require(try await first.store.createHabitForHistory(fields, reminders: config))
+        #expect(await first.engine.sync() == .done)
+        let deleted = try await first.store.replayHabitCreation(original, undo: true)
+        #expect(await first.engine.sync() == .done)
+        let restored = try await first.store.replayHabitCreation(deleted, undo: false)
+        #expect(restored.id != original.id)
+        #expect(await first.engine.sync() == .done)
+        #expect(await second.engine.sync() == .done)
+        let snapshot = try await second.store.snapshot()
+        #expect(snapshot.habits.map(\.id) == [restored.id])
+        #expect(snapshot.reminderConfigurations[ReminderConfiguration.key(restored.id, habit: true)] == config)
+    }
+
     @Test func legacyDatabaseUpgradePreservesExistingEntitiesAndReminders() async throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("mink-legacy-" + UUID().uuidString).path
         defer {
