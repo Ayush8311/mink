@@ -45,7 +45,7 @@ produces an unsigned or debug-signed "release".
 
 ```bash
 cd android-native
-./gradlew testDebugUnitTest      # 55 JVM unit tests (Robolectric): sync, migration, settings, tasks, widgets
+./gradlew testDebugUnitTest      # 58 JVM unit tests (Robolectric): sync, migration, settings, tasks, widgets
 ./gradlew lintDebug              # Android lint (report: app/build/reports/lint-results-debug.html)
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleStaging        # app/build/outputs/apk/staging/app-staging.apk
@@ -106,7 +106,7 @@ isn't debuggable.
 
 | Trigger | Builds | Publishes |
 |---|---|---|
-| Push of a version tag `vX.Y.Z` | signed release | `habit-vX.Y.Z.apk` + `.sha256` attached to the release created by `release.yml` |
+| Push of a verified `android-vX.Y.Z` candidate tag on the Phase 2 release history | signed release | APK, checksum, and AAB as workflow artifacts |
 | Actions → *Android APK (native)* → Run workflow → `debug` | debug | workflow artifact `mink-android-debug` |
 | … → `release` | signed release | workflow artifact `mink-android-release` only |
 
@@ -136,27 +136,17 @@ names show as `***-v2.0.0.apk` there; artifacts and release files keep their nam
 
 ## Release procedure
 
-1. **Prerequisites.** The four signing secrets open the MINK keystore and produce the
-   certificate above (prove it with a manual `release` run of the workflow first: its
-   verify step must say "Signed with the Habit release key."). The Supabase variables
-   are set. All tests pass locally.
-2. Write the notes in `.github/release-notes/vX.Y.Z.md` (copy the previous file's
-   sections; for 2.0 explain the in-place update and sign-in).
-3. `npm version X.Y.Z --no-git-tag-version`, commit, merge to `main`, push.
-4. Optional dry runs: Actions → *Release* → Run workflow with `vX.Y.Z`; Actions →
-   *Android APK (native)* → Run workflow → `release`.
-5. `git tag -a vX.Y.Z -m "MINK vX.Y.Z" && git push origin vX.Y.Z`.
-   `release.yml` publishes the release (web build and notes);
-   `android-native-apk.yml` attaches `habit-vX.Y.Z.apk`.
-6. Check the release: download the APK and its `.sha256`, run
-   `scripts/android-apk.sh verify release <dir>` with `TAG=vX.Y.Z` and
-   `EXPECTED_CERT=…`, then install it **over** the previous version on a test phone
-   (`adb install -r`): it must update without uninstalling and keep the data.
-7. Tags are never reused or moved. A fix after a release gets the next patch version.
+1. Verify the previous APK certificate, existing CI signing secrets and public Supabase client variables. Run web and Android tests.
+2. Bump the shared package version for a new Android/web version. Keep the Android version code increasing.
+3. Tag the verified release history with an unused `android-vX.Y.Z` tag, optionally with a candidate suffix. Push the tag to build the signed APK and AAB. The Android workflow keeps these as artifacts for review.
+4. Download the APK and checksum, then run `scripts/android-apk.sh verify release <dir>` with the expected signing certificate. Verify the AAB signature separately where it is distributed.
+5. Test `adb install -r` over the previous signed release on a disposable emulator or authorized test phone. Check native startup and legacy-data import.
+6. Write platform-specific release notes, attach verified artifacts and checksums to a draft, and review before publication. Use the APK for direct installation and reserve the AAB for store distribution.
 
 ## Installing on a phone
 
 Download `habit-vX.Y.Z.apk` from the release's assets on the phone and open it
 (allow "install unknown apps" for the browser or file manager when asked). A newer
-version installs over the existing app and keeps all data, including when updating
-from 1.x.
+version signed by the same key installs over the previous app. The native app
+imports the Capacitor 1.x mirrored data on startup. Export a backup before updating
+and use Settings → Data → Restore from previous version if legacy records are missing.

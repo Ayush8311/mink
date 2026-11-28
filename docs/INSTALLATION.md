@@ -10,7 +10,7 @@ You can use MINK locally or sign in when sync is configured. Allow notifications
 
 Download the signed APK from Releases, open it, and allow your browser or file manager to install from that source if Android asks. Install MINK and open it. You can revoke installation permission for that source afterward.
 
-For updates, install over the existing app. Android requires the same signing key and application ID. If Android refuses the update, keep the existing app and data while resolving the signing or version mismatch. Debug builds have a separate ID and cannot update the production app. AAB files are intended for store distribution.
+For updates, install over the existing app. Export a backup first when moving from the 1.x app to the native Android app. If older records are missing, use Settings → Data → Restore from previous version. Android requires the same signing key and application ID. If Android refuses the update, keep the existing app and data while resolving the signing or version mismatch. Debug builds have a separate ID and cannot update the production app. AAB files are intended for store distribution.
 
 ## Web
 
