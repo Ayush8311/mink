@@ -90,7 +90,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         // Back to a panel-only accessory app: no Dock icon, no menu bar takeover.
-        DispatchQueue.main.async { if self.window?.isVisible != true { NSApp.setActivationPolicy(.accessory) } }
+        DispatchQueue.main.async { if self.window?.isVisible != true { self.shell?.applyDockPreference() } }
     }
 
     // MARK: Offscreen snapshots (testing)
@@ -303,11 +303,13 @@ struct MainAppView: View {
                 }
             }
         }
+        .font(.system(size: model.prefs.interfaceTextSize.points))
         .tint(shell.accent.resolved(model.prefs).base)
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
         .modifier(HabitDecisionPresentation(target: .window))
         .modifier(FocusHistoryPresentation(target: .window))
         .calendarExportPresentation(.window)
+        .modifier(BulkCalendarDropPresentation(target: .window))
         .bulkTaskPresentation(target: .window)
         .sheet(item: Binding(get: { model.composer?.target == .window ? model.composer : nil }, set: { if $0 == nil { model.composer = nil } })) { request in
             TaskComposer(request: request) { model.composer = nil }

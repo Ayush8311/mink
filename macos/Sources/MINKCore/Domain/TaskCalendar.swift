@@ -74,3 +74,46 @@ public enum TaskCalendar {
         return String(format: "%02d:%02d", snapped / 60, snapped % 60)
     }
 }
+
+public struct TaskScheduleProposal: Sendable, Identifiable, Equatable {
+    public var id: String
+    public var title: String
+    public var fromDay: String?
+    public var fromTime: String?
+    public var day: String
+    public var time: String?
+}
+
+extension TaskCalendar {
+    /// For a mixed selection, an untimed task other than the drag anchor becomes
+    /// all-day. A timed anchor still displaces the other timed tasks as a group.
+    public static func preview(_ tasks: [TaskItem], anchor: String, day: String, time: String?) -> [TaskScheduleProposal] {
+        guard Dates.isDateKey(day), let item = tasks.first(where: { $0.id == anchor }),
+              time.map(TaskRules.isTime) ?? true else { return [] }
+        let displacement: Int?
+        if let time, let fromDay = item.dueDate, let fromTime = item.dueTime {
+            displacement = (Dates.number(day) - Dates.number(fromDay)) * 1440 + minutes(time) - minutes(fromTime)
+        } else { displacement = nil }
+
+        return tasks.map { task in
+            let destination: (String, String?)
+            if let time {
+                if task.id == anchor { destination = (day, time) }
+                else if let shift = displacement, let fromDay = task.dueDate, let fromTime = task.dueTime,
+                        let moved = shifted(day: fromDay, time: fromTime, by: shift) {
+                    destination = (moved.day, moved.time)
+                } else { destination = (day, task.dueTime) }
+            } else { destination = (day, nil) }
+            return TaskScheduleProposal(id: task.id, title: task.name, fromDay: task.dueDate, fromTime: task.dueTime,
+                                        day: destination.0, time: destination.1)
+        }
+    }
+
+    static func shifted(day: String, time: String, by shift: Int) -> (day: String, time: String)? {
+        let absolute = minutes(time) + shift
+        let withinDay = (absolute % 1440 + 1440) % 1440
+        let shiftedDay = Dates.addDays(day, (absolute - withinDay) / 1440)
+        guard Dates.isDateKey(shiftedDay) else { return nil }
+        return (shiftedDay, String(format: "%02d:%02d", withinDay / 60, withinDay % 60))
+    }
+}

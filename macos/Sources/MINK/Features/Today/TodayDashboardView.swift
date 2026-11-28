@@ -28,6 +28,7 @@ struct TodayDashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 header
+                FeatureGuideBanner(guide: .dashboard)
                 if rows.isEmpty {
                     EmptyLine(symbol: "square.grid.2x2", text: "Use Customize Today to show modules.")
                 }
@@ -235,9 +236,11 @@ struct TodayDashboardView: View {
 
     private var agenda: [AgendaItem] {
         let end = Dates.addDays(today, 1)
+        let ranges = Dictionary(uniqueKeysWithValues: [today, end].compactMap { day in
+            CalendarOccurrence.range(day, through: day).map { (day, $0) }
+        })
         let tasks = tasksEnabled ? model.tasks.compactMap { task -> AgendaItem? in
-            guard let day = task.dueDate, (today...end).contains(day),
-                  let range = CalendarOccurrence.range(day, through: day) else { return nil }
+            guard let day = task.dueDate, let range = ranges[day] else { return nil }
             guard let clock = task.dueTime else {
                 return AgendaItem(task: task, start: range.start, end: range.end, allDay: true)
             }

@@ -69,6 +69,14 @@ public enum ReminderSchedule {
         public var id: String
         public var title: String
         public var date: Date
+        public var destination: ReminderDestination?
+
+        public init(id: String, title: String, date: Date, destination: ReminderDestination? = nil) {
+            self.id = id
+            self.title = title
+            self.date = date
+            self.destination = destination
+        }
     }
 
     /// Relative task offsets use elapsed minutes, except one day which uses the
@@ -86,7 +94,7 @@ public enum ReminderSchedule {
                 date = nil
             }
             guard let date, date > now else { return nil }
-            return Event(id: "task.\(task.id).\(reminder.id)", title: task.name, date: date)
+            return Event(id: "task.\(task.id).\(reminder.id)", title: task.name, date: date, destination: .init(kind: .task, id: task.id, day: task.dueDate, time: task.dueTime))
         }
     }
 
@@ -99,7 +107,7 @@ public enum ReminderSchedule {
             return configuration.reminders.compactMap { reminder in
                 let time = reminder.kind == .clock ? reminder.localTime : configuration.habitTime
                 guard let time, let date = localDate(day, time, calendar), date > now else { return nil }
-                return Event(id: "habit.\(habit.id).\(day).\(reminder.id)", title: habit.name, date: date)
+                return Event(id: "habit.\(habit.id).\(day).\(reminder.id)", title: habit.name, date: date, destination: .init(kind: .habit, id: habit.id, day: day))
             }
         }
     }

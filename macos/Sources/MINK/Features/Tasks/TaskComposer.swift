@@ -104,6 +104,7 @@ struct TaskComposer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     nameField
+                    if request.target == .capture { FeatureGuideBanner(guide: .capture) }
                     section("Priority", optional: true) {
                         HStack(spacing: 8) {
                             ForEach(Priority.allCases) { p in
@@ -234,6 +235,12 @@ struct TaskComposer: View {
             minutesField("Estimated effort", text: Binding(get: { estimatedMinutes }, set: {
                 effort = $0; manual.insert(.estimate)
             }))
+            Menu("Effort Presets") {
+                ForEach([15, 30, 60, 120], id: \.self) { minutes in
+                    Button("\(minutes) minutes") { effort = String(minutes); manual.insert(.estimate) }
+                }
+            }
+            .controlSize(.small)
             if let editing {
                 LabeledContent("Recorded focus", value: Duration.seconds(model.recordedFocus(taskID: editing.id))
                     .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))).font(.caption)
@@ -347,6 +354,8 @@ struct TaskComposer: View {
             name = request.initialName
             date = request.date
             time = request.date != nil ? request.time : nil
+            priority = model.prefs.defaultTaskPriority
+            effort = model.prefs.defaultTaskEffort > 0 ? String(model.prefs.defaultTaskEffort) : ""
             listId = request.listId.flatMap { id in model.lists.contains { $0.id == id } ? id : nil }
         }
         updateParsing()

@@ -575,6 +575,7 @@ public actor MinkStore {
         case list(String?)
         case schedule(TaskScheduleDestination)
         case shiftSchedule(anchor: String, day: String, time: String)
+        case previewedSchedule([TaskScheduleProposal])
         case priority(Priority?)
         case edit(TaskFields, reminders: ReminderConfiguration?)
         case reminders(ReminderConfiguration)
@@ -598,7 +599,17 @@ public actor MinkStore {
                 return task
             }
             var minuteShift: Int?
+            var proposals: [String: TaskScheduleProposal] = [:]
             switch action {
+            case .previewedSchedule(let proposed):
+                guard Set(proposed.map(\.id)) == ids && proposed.count == originals.count else { throw TaskChangeError.conflict }
+                proposals = Dictionary(uniqueKeysWithValues: proposed.map { ($0.id, $0) })
+                for item in originals {
+                    guard let preview = proposals[item.id], item.dueDate == preview.fromDay, item.dueTime == preview.fromTime,
+                          Dates.isDateKey(preview.day), preview.time.map(TaskRules.isTime) ?? true else {
+                        throw TaskChangeError.conflict
+                    }
+                }
             case .shiftSchedule(let anchor, let day, let time):
                 guard Dates.isDateKey(day), TaskRules.isTime(time) else { throw TaskChangeError.invalidSchedule }
                 guard let task = originals.first(where: { $0.id == anchor }),
@@ -651,12 +662,14 @@ public actor MinkStore {
                     guard let day = original.dueDate, let time = original.dueTime, let minuteShift else {
                         throw TaskChangeError.mixedSchedule
                     }
-                    let minutes = TaskCalendar.minutes(time) + minuteShift
-                    let withinDay = (minutes % 1440 + 1440) % 1440
-                    let shiftedDay = Dates.addDays(day, (minutes - withinDay) / 1440)
-                    guard Dates.isDateKey(shiftedDay) else { throw TaskChangeError.invalidSchedule }
-                    let shiftedTime = String(format: "%02d:%02d", withinDay / 60, withinDay % 60)
-                    try moveTaskSchedule(original.id, to: .timed(day: shiftedDay, time: shiftedTime))
+                    guard let shifted = TaskCalendar.shifted(day: day, time: time, by: minuteShift) else {
+                        throw TaskChangeError.invalidSchedule
+                    }
+                    try moveTaskSchedule(original.id, to: .timed(day: shifted.day, time: shifted.time))
+                case .previewedSchedule:
+                    guard let preview = proposals[original.id] else { throw TaskChangeError.conflict }
+                    let destination: TaskScheduleDestination = preview.time.map { .timed(day: preview.day, time: $0) } ?? .allDay(preview.day)
+                    try moveTaskSchedule(original.id, to: destination)
                 case .priority(let priority):
                     guard var row = try getTask(original.id), original.priority != priority else { return nil }
                     row.priority = priority?.rawValue
@@ -1043,6 +1056,39 @@ public actor MinkStore {
         onChange?(StoreChange(kind: .settings, local: true))
     }
 
+    public enum ReminderCompletion: Sendable {
+        case tasks([TaskChange])
+        case habit(id: String, day: String)
+    }
+
+    public func completeReminder(_ target: ReminderDestination, expectedOwner: String?, actionID: String? = nil) throws -> ReminderCompletion? {
+        try db.transaction {
+            guard try meta(Self.metaOwner) == expectedOwner else { return nil }
+            let actionKey = actionID.map { TaskSettingKey.make("notificationAction_", id: $0) }
+            if let actionKey {
+                if try meta(actionKey) != nil { return nil }
+                try putMeta(actionKey, String(clock()))
+                try db.run("DELETE FROM meta WHERE key GLOB 'notificationAction_*' AND CAST(value AS INTEGER) < ?",
+                           .int(clock() - 30 * 86_400_000))
+            }
+            let result: ReminderCompletion
+            switch target.kind {
+            case .task:
+                guard let item = try task(target.id), !item.isDone else { return nil }
+                result = .tasks(try changeTasks([item.id], action: .completion(true)))
+            case .habit:
+                guard let day = target.day, Dates.isDateKey(day), day <= today(),
+                      let row = try getHabit(target.id), !row.deleted else { return nil }
+                var habit = row.domain
+                habit.exceptions = try habitExceptions(habit.id)
+                guard Stats.isApplicable(habit, [:], day),
+                      try changeCompletion(habit.id, day: day, done: true) != nil else { return nil }
+                result = .habit(id: habit.id, day: day)
+            }
+            return result
+        }
+    }
+
     private func priorityKey(_ day: String) -> String { TaskSettingKey.make("todayPriorities_", id: day) }
 
     private func dailyPriorities(_ day: String) throws -> [String] {
@@ -1128,7 +1174,7 @@ public actor MinkStore {
     public func wipeLocalData() throws {
         try db.transaction {
             try db.exec("DELETE FROM habits; DELETE FROM completions; DELETE FROM task_lists; DELETE FROM tasks; DELETE FROM settings;")
-            try db.run("DELETE FROM meta WHERE key LIKE 'sync.%'")
+            try db.run("DELETE FROM meta WHERE key LIKE 'sync.%' OR key GLOB 'notificationAction_*'")
             try db.run("DELETE FROM meta WHERE key = ?", .text(Self.metaOwner))
             try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES (?, 'true')", .text(Self.metaPristine))
         }

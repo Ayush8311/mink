@@ -56,7 +56,7 @@ struct TaskRowView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, model.prefs.contentDensity.taskPadding)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: priorityTint ? 14 : 11, style: .continuous))
         .overlay {
             let outline = RoundedRectangle(cornerRadius: priorityTint ? 14 : 11, style: .continuous)
@@ -79,9 +79,9 @@ struct TaskRowView: View {
     /// Window (website): priority is a soft tint over the whole card, paler once done.
     private var cardBackground: AnyShapeStyle {
         if priorityTint, let p = task.priority, !isEditing {
-            return AnyShapeStyle(W.prioritySoft(p).opacity(task.isDone ? 0.45 : (hover ? 0.8 : 1)))
+            return AnyShapeStyle(W.prioritySoft(p).opacity(task.isDone ? 0.45 : (hover && model.prefs.hoverEffects ? 0.8 : 1)))
         }
-        return isEditing || hover ? AnyShapeStyle(Mink.cardHover) : AnyShapeStyle(Mink.card)
+        return isEditing || (hover && model.prefs.hoverEffects) ? AnyShapeStyle(Mink.cardHover) : AnyShapeStyle(Mink.card)
     }
 
     private var row: some View {
@@ -111,7 +111,7 @@ struct TaskRowView: View {
                         .lineLimit(isEditing ? nil : 2)
                         .animation(.easeOut(duration: 0.2), value: done)
                 }
-                if due != nil || listName != nil || !task.notes.isEmpty || !task.subtasks.isEmpty {
+                if due != nil || listName != nil || (model.prefs.showTaskNotesBadge && !task.notes.isEmpty) || !task.subtasks.isEmpty {
                     HStack(spacing: 8) {
                         if let due {
                             Label(due, systemImage: overdue ? "exclamationmark.circle" : (todayImplied && task.dueDate == model.today ? "clock" : "calendar"))
@@ -120,7 +120,7 @@ struct TaskRowView: View {
                         }
                         if let listName { Label(listName, systemImage: "list.bullet").foregroundStyle(.secondary).lineLimit(1) }
                         SubtaskProgressLabel(subtasks: task.subtasks)
-                        if !task.notes.isEmpty { Image(systemName: "note.text").foregroundStyle(.tertiary).accessibilityLabel("Has notes") }
+                        if model.prefs.showTaskNotesBadge && !task.notes.isEmpty { Image(systemName: "note.text").foregroundStyle(.tertiary).accessibilityLabel("Has notes") }
                     }
                     .font(.system(size: 11))
                     .labelStyle(CompactLabel())
@@ -134,7 +134,8 @@ struct TaskRowView: View {
                 if !selectionScope.isEmpty && (modifiers.contains(.command) || modifiers.contains(.shift)) {
                     model.selectTask(task.id, in: selectionScope, extending: modifiers.contains(.shift))
                 } else {
-                    model.clearTaskSelection()
+                    if !selectionScope.isEmpty { model.selectTasks([task.id], scope: selectionScope) }
+                    else { model.clearTaskSelection() }
                     withAnimation(.smooth(duration: 0.25)) { editing = isEditing ? nil : task.id }
                 }
             }

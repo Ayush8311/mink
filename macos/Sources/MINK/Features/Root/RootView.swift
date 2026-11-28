@@ -15,6 +15,7 @@ struct RootView: View {
                 ZStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 0) {
                         toolbar.frame(width: pageWidth)
+                        FeatureGuideBanner(guide: .panel).padding(.horizontal, 7)
                         if let error = model.storeError {
                             ContentUnavailable(symbol: "exclamationmark.triangle", title: "Database unavailable", message: error)
                         } else {
@@ -31,10 +32,11 @@ struct RootView: View {
         .environment(\.calendarComposerTarget, .panel)
         .environment(\.accentTokens, shell.accent.resolved(model.prefs))
         .environment(\.cardColors, reduceTransparency || model.prefs.glassIntensity == 0 ? .panelOpaque : .glass)
-        .font(.system(size: 13))
+        .font(.system(size: model.prefs.interfaceTextSize.points))
         .modifier(HabitDecisionPresentation(target: .panel))
         .modifier(FocusHistoryPresentation(target: .panel))
         .calendarExportPresentation(.panel)
+        .modifier(BulkCalendarDropPresentation(target: .panel))
         .bulkTaskPresentation(target: .panel)
         .sheet(item: Binding(get: { model.composer?.target == .panel ? model.composer : nil }, set: { if $0 == nil { model.composer = nil } })) { request in
             TaskComposer(request: request) { model.composer = nil }.environment(model)

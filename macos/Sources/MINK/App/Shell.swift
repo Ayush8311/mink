@@ -49,6 +49,7 @@ final class Shell {
         applyShortcut()
         applyGlobalCommands()
         panel.applyPreferences()
+        applyDockPreference()
         observeNativeDisplay()
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
             guard let self, !self.recordingShortcut else { return event }
@@ -171,6 +172,7 @@ final class Shell {
         }
         if let category = action.category {
             model.settingsCategory = category
+            model.settingsAnchor = nil
             model.settingsCategoryOpen = true
             select(.settings)
             return true
@@ -188,7 +190,9 @@ final class Shell {
         case .selectTasks:
             guard !(source.firstResponder is NSText) else { return false }
             return model.selectAllInActiveTaskScope()
-        case .newTask where model.settings.sections.showsTasks: openCapture(target: target)
+        case .newTask where model.settings.sections.showsTasks:
+            if model.prefs.contextualComposer { model.composeNew(target, page: page) }
+            else { openCapture(target: target) }
         case .quickAdd where model.settings.sections.showsTasks:
             if page == .today && inPanel { model.focusQuickAdd += 1 }
             else { model.composeNew(target, page: page) }
@@ -284,7 +288,7 @@ final class Shell {
     func openCapture(target: ComposerRequest.Target? = nil) {
         guard model.settings.sections.showsTasks, model.searchHasCurrentAccountData else { NSSound.beep(); return }
         guard let target, (target == .panel && panel.isShown) || (target == .window && window.isVisible) else {
-            commandWindows.openCapture(date: nil, listID: nil)
+            commandWindows.openCapture(date: nil, listID: model.defaultTaskListID)
             return
         }
         let page = target == .panel ? model.page : window.state.page
@@ -306,9 +310,13 @@ final class Shell {
         else { setCalendarVisible(true, target: .window) }
     }
 
-    func openHabitFromPalette(_ id: String, target: ComposerRequest.Target) {
+    func openHabitFromPalette(_ id: String, target: ComposerRequest.Target, duplicate: Bool = false) {
         navigateFromPalette(to: .habits, target: target)
-        model.habitDetailRequest = .init(id: id, target: target)
+        model.habitDetailRequest = .init(id: id, target: target, duplicate: duplicate)
+    }
+
+    func applyDockPreference() {
+        NSApp.setActivationPolicy(window.isVisible || model.prefs.keepDockIcon ? .regular : .accessory)
     }
 
     // MARK: Menu bar, appearance, login
@@ -342,6 +350,26 @@ final class Shell {
             NSSound.beep()
         }
         openAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func handleReminderResponse(_ response: ReminderResponse) async {
+        for _ in 0..<60 where !model.loaded {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard model.reminderOwner == response.owner else { return }
+        if response.action == NotificationScheduler.openAction || response.action == UNNotificationDefaultActionIdentifier {
+            switch response.target.kind {
+            case .task:
+                guard let task = model.tasks.first(where: { $0.id == response.target.id }) else { return }
+                showWindow(page: .tasks)
+                model.compose(.window, task: task)
+            case .habit:
+                guard model.habits.contains(where: { $0.id == response.target.id }) else { return }
+                openHabitFromPalette(response.target.id, target: .window)
+            }
+        } else {
+            model.respondToReminder(response)
+        }
     }
 
     // MARK: URLs (mink://toggle, mink://open/<page>)
@@ -383,9 +411,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         shell = Shell(model: model)
         model.start()
         if !Config.isPreview { shell.start() }
-        if !UserDefaults.standard.bool(forKey: "launchedBefore") && ProcessInfo.processInfo.environment["MINK_SNAPSHOT"] == nil {
-            UserDefaults.standard.set(true, forKey: "launchedBefore")
-            shell.panel.show(page: .today)
+        if !Config.isPreview {
+            let launched = prefs.d.bool(forKey: "launchedBefore")
+            prefs.d.set(true, forKey: "launchedBefore")
+            switch prefs.startupPresentation {
+            case .standard: if !launched { shell.panel.show(page: .today) }
+            case .background: break
+            case .panel: shell.panel.show()
+            case .window: shell.showWindow()
+            }
         }
         if ProcessInfo.processInfo.environment["MINK_LAUNCH_METRICS"] == "1" {
             let ms = (ProcessInfo.processInfo.systemUptime - launchStart) * 1000
@@ -422,6 +456,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound, .list]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse) async {
+        if let payload = ReminderResponse(response) { await handle(payload) }
+    }
+
+    private func handle(_ response: ReminderResponse) async {
+        await shell?.handleReminderResponse(response)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

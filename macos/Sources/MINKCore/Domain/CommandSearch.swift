@@ -18,10 +18,10 @@ public struct CommandSearch: Sendable {
     public func score(title: String, keywords: String = "") -> Int? {
         if isEmpty { return 0 }
         let title = Self.normalized(title, locale: locale)
-        let keywords = Self.normalized(keywords, locale: locale)
         if title == query { return 1000 }
         if title.hasPrefix(query) { return 850 }
         if title.contains(query) { return 700 }
+        let keywords = Self.normalized(keywords, locale: locale)
         let titleWords = title.split(separator: " ")
         let otherWords = keywords.split(separator: " ")
         var total = 0

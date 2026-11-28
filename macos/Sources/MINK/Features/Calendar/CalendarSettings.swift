@@ -15,7 +15,9 @@ struct CalendarSettings: View {
                 set: { integration.setEnabled($0) }
             ))
             .disabled(integration.requesting)
+            .settingsAnchor("calendar-access")
             LabeledContent("Calendar access", value: integration.access.label)
+            FeatureGuideBanner(guide: .calendar)
             Text("Selected calendar events stay on this Mac. MINK exports a task when you confirm it.")
                 .font(.caption).foregroundStyle(.secondary)
             if integration.access == .denied || integration.access == .restricted {

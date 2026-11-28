@@ -381,8 +381,8 @@ final class PanelController {
             MainActor.assumeIsolated {
                 guard let self, self.panel?.attachedSheet == nil, NSApp.modalWindow == nil,
                       !(NSApp.keyWindow is NSColorPanel), self.model.composer == nil,
-                      self.model.bulkTaskRequest == nil, self.model.calendarExportRequest == nil,
-                      self.model.focusHistoryTarget == nil, self.shell?.commandWindowVisible != true else { return }
+                      self.model.bulkTaskRequest == nil, self.model.calendarDropPreview == nil, self.model.calendarExportRequest == nil,
+                      self.model.focusHistoryTarget == nil, self.model.habitDecision == nil, self.shell?.commandWindowVisible != true else { return }
                 self.hide()
             }
         }

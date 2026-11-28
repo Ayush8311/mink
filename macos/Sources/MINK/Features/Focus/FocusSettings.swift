@@ -11,6 +11,7 @@ struct FocusSettings: View {
                 ForEach(FocusMode.allCases) { Text($0.rawValue).tag($0) }
             }
             Stepper("Focus: \(prefs.focusOptions.focusMinutes) min", value: $prefs.focusOptions.focusMinutes, in: 1...180)
+                .settingsAnchor("pomodoro")
             Stepper("Short break: \(prefs.focusOptions.shortBreakMinutes) min", value: $prefs.focusOptions.shortBreakMinutes, in: 1...60)
             Stepper("Long break: \(prefs.focusOptions.longBreakMinutes) min", value: $prefs.focusOptions.longBreakMinutes, in: 1...120)
             Stepper("Sessions before long break: \(prefs.focusOptions.sessionsBeforeLongBreak)", value: $prefs.focusOptions.sessionsBeforeLongBreak, in: 1...12)

@@ -53,6 +53,27 @@ import Testing
         #expect(writeMs < 20)
     }
 
+    @Test func heatmapAndCommandRankingFixtureCost() {
+        let habits = (0..<120).map { index in
+            var habit = Habit(id: "h\(index)", name: "Habit \(index)", icon: "leaf", emoji: nil, color: "sage",
+                              createdOn: "2026-01-01", schedule: [1, 3, 5], position: Double(index))
+            habit.exceptions = .init(skips: ["2026-10-14": .init()], pauses: [.init(start: "2026-06-01", resume: "2026-06-08")])
+            return habit
+        }
+        let days = HabitHeatmap.days(period: .calendarYear, year: 2026, today: "2026-12-31")
+        let start = ContinuousClock.now
+        let heatmap = HabitHeatmap.series(habits: habits, completions: [:], selected: nil, today: "2026-12-31", days: days)
+        let heatmapCost = ms(start)
+        let query = CommandSearch("report 7")
+        let searchStart = ContinuousClock.now
+        let matches = (0..<800).compactMap { index in
+            query.score(title: "Item \(index)", keywords: "College report")
+        }
+        print(String(format: "[perf phase 3] yearly heatmap across 120 habits %.2f ms, ranking 800 items %.2f ms",
+                     heatmapCost, ms(searchStart)))
+        #expect(heatmap.count == 365 && !matches.isEmpty)
+    }
+
     @Test func fullSyncThroughput() async throws {
         let server = FakeSupabase()
         let a = try Device(server: server), b = try Device(server: server)

@@ -15,7 +15,7 @@ struct AppleCalendarTaskAction: View {
     let task: TaskItem
 
     var body: some View {
-        if let account = model.calendarAccountScope {
+        if let account = model.deviceAccountScope {
             let linked = model.appleCalendar.link(for: account + task.id) != nil
             Button(linked ? "Manage Linked Calendar Event…" : "Add to Apple Calendar…") {
                 model.calendarExportRequest = .init(task: task, target: target, accountScope: account)
@@ -55,6 +55,7 @@ private struct CalendarExportForm: View {
     @State private var error: String?
     @State private var saving = false
     @State private var confirmUnlink = false
+    @State private var manuallySelectedCalendar = false
 
     private var calendar: AppleCalendar { model.appleCalendar }
     private var linked: Bool { calendar.link(for: request.linkKey) != nil }
@@ -106,6 +107,12 @@ private struct CalendarExportForm: View {
         .frame(width: 420)
         .onAppear(perform: load)
         .onChange(of: calendar.writable, initial: true) { chooseCalendar() }
+        .task(id: calendar.available) {
+            guard linked, let original = await calendar.currentCalendarID(for: request.linkKey),
+                  !Task.isCancelled, !manuallySelectedCalendar,
+                  calendar.writable.contains(where: { $0.id == original }) else { return }
+            calendarID = original
+        }
         .alert("Unlink Calendar Event?", isPresented: $confirmUnlink) {
             Button("Cancel", role: .cancel) {}
             Button("Unlink") { calendar.unlink(request.linkKey); model.calendarExportRequest = nil }
@@ -117,7 +124,10 @@ private struct CalendarExportForm: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Event title", text: $title)
-            Picker("Calendar", selection: $calendarID) {
+            Picker("Calendar", selection: Binding(get: { calendarID }, set: {
+                calendarID = $0
+                manuallySelectedCalendar = true
+            })) {
                 if calendar.writable.isEmpty { Text("No writable calendars").tag("") }
                 ForEach(calendar.writable) { source in Text(source.name + " — " + source.account).tag(source.id) }
             }
@@ -154,7 +164,7 @@ private struct CalendarExportForm: View {
     }
 
     private func save() {
-        guard !saving, model.calendarAccountScope == request.accountScope,
+        guard !saving, model.deviceAccountScope == request.accountScope,
               model.tasks.contains(where: { $0.id == request.task.id }) else {
             error = "This task is no longer available in the current account."
             return

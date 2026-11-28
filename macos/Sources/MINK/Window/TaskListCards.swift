@@ -54,6 +54,7 @@ struct TaskListCards: View {
                 Spacer()
                 IconButton(symbol: "folder.badge.plus", label: "New list") { name = ""; addingList = true }
             }
+            FeatureGuideBanner(guide: .selection)
             TaskSelectionBar(scope: scope)
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -305,7 +306,7 @@ private struct TaskListCard: View {
     }
 
     private func compose() {
-        model.compose(target, date: model.calendarVisible(in: target) ? model.calendarDay ?? model.today : nil, listId: listID)
+        model.compose(target, date: model.calendarVisible(in: target) ? model.calendarDay ?? model.today : nil, listId: listID, explicitList: true)
     }
 
     private func rows(_ tasks: [TaskItem]) -> some View {

@@ -220,6 +220,7 @@ struct TaskChip: View {
     var compact = true
     var showListBorder = true
     var selectionScope: [String] = []
+    var blockHeight: CGFloat? = nil
     @State private var hover = false
 
     private var list: TaskList? { model.lists.first { $0.id == task.listId } }
@@ -238,7 +239,8 @@ struct TaskChip: View {
             if !selectionScope.isEmpty && (modifiers.contains(.command) || modifiers.contains(.shift)) {
                 model.selectTask(task.id, in: selectionScope, extending: modifiers.contains(.shift))
             } else {
-                model.clearTaskSelection()
+                if !selectionScope.isEmpty { model.selectTasks([task.id], scope: selectionScope) }
+                else { model.clearTaskSelection() }
                 model.compose(composerTarget, task: task)
             }
         } label: {
@@ -263,7 +265,7 @@ struct TaskChip: View {
             }
             .padding(.vertical, compact ? 2 : 5).padding(.trailing, 4)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: blockHeight, alignment: .topLeading)
             .background {
                 let fill = showListBorder ? task.priority.map(W.prioritySoft) ?? W.fill : W.fill
                 RoundedRectangle(cornerRadius: 5)
@@ -320,7 +322,7 @@ struct TaskCalendarMenu: View {
         AppleCalendarTaskAction(task: task)
         FocusTaskActions(task: task)
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
-        Menu("Move to") {
+        Menu("Reschedule") {
             let base = task.dueDate ?? model.today
             Button("Today") { model.postpone(task.id, to: model.today) }
             Button("Tomorrow") { model.postpone(task.id, to: Dates.addDays(model.today, 1)) }
@@ -451,6 +453,7 @@ struct TimelineView: View {
     var onOpenDay: (String) -> Void = { _ in }
     @State private var target: String?
     @State private var timeTarget: TimelineDropTarget?
+    @State private var hoverSlot: TimelineDropTarget?
     @State private var showAllDay = false
     @State private var dragScroll = DragAutoscroll()
     private var scrollKey: String { String(describing: composerTarget) + (days.count == 1 ? ".day" : ".week") }
@@ -517,11 +520,13 @@ struct TimelineView: View {
                     .frame(maxWidth: .infinity, alignment: .top)
                     .background(target == "\(day)|none" ? accent.soft : .clear)
                     .overlay(alignment: .leading) { Rectangle().fill(W.border).frame(width: 0.5) }
+                    .contextMenu {
+                        Button("Create All-Day Task Here…") { model.compose(composerTarget, date: day) }
+                    }
                     .dropDestination(for: TaskDrag.self) { ids, _ in
                         let valid = TaskDrag.taskIDs(ids)
-                        guard valid.count <= 1 else {
-                            model.taskChangeError = "Drop the group in Month view to set its date while keeping each task’s time."
-                            return false
+                        if valid.count > 1, let anchor = ids.first?.id {
+                            return previewDrop(valid, anchor: anchor, day: day, time: nil)
                         }
                         if let id = valid.first { model.moveTaskSchedule(id, to: .allDay(day)) }
                         if !valid.isEmpty { selected = day }
@@ -601,7 +606,8 @@ struct TimelineView: View {
                         let laneWidth = geometry.size.width / CGFloat(placement.laneCount)
                         Group {
                             if let task = item.task {
-                                TaskChip(task: task, showTime: wide, compact: !wide, selectionScope: scope)
+                                TaskChip(task: task, showTime: wide, compact: !wide, selectionScope: scope,
+                                         blockHeight: task.timing.scheduledMinutes.map { _ in CGFloat(item.slot.end - item.slot.start) / 60 * Self.hour })
                             } else if let event = item.event {
                                 CalendarEventChip(event: event, compact: !wide,
                                                   height: CGFloat(item.slot.end - item.slot.start) / 60 * Self.hour)
@@ -622,14 +628,26 @@ struct TimelineView: View {
             model.compose(composerTarget, date: day, time: TaskCalendar.time(minutes: Int(p.y / Self.hour * 60), step: model.prefs.calendarSnapMinutes), listId: nil)
         }
         .onTapGesture { selected = day }
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            if case .active(let point) = phase {
+                let slot = TaskCalendar.time(minutes: Int(point.y / Self.hour * 60), step: model.prefs.calendarSnapMinutes)
+                let value = TimelineDropTarget(day: day, time: slot)
+                if value != hoverSlot { hoverSlot = value }
+            }
+        }
         .contextMenu {
-            Button("New Task on This Date…") { selected = day; model.compose(composerTarget, date: day) }
+            let slot = hoverSlot?.day == day ? hoverSlot?.time : nil
+            Button("Create Task Here…") { selected = day; model.compose(composerTarget, date: day, time: slot) }
             if days.count > 1 { Button("Open Day View") { selected = day; onOpenDay(day) } }
         }
         .onDrop(of: [TaskDrag.type], delegate: TimelineDropDelegate(day: day, hourHeight: Self.hour, snapMinutes: model.prefs.calendarSnapMinutes,
                                                                    proposal: $timeTarget,
                                                                    dragScroll: dragScroll) { drag, time in
             let ids = TaskDrag.taskIDs([drag])
+            if ids.count > 1 && model.tasks.contains(where: { ids.contains($0.id) && ($0.dueDate == nil || $0.dueTime == nil) }) {
+                _ = previewDrop(ids, anchor: drag.id, day: day, time: time)
+                return
+            }
             if ids.count > 1 {
                 model.changeTasks(ids, action: .shiftSchedule(anchor: drag.id, day: day, time: time),
                                   title: "Rescheduled \(ids.count) tasks", symbol: "calendar")
@@ -639,6 +657,15 @@ struct TimelineView: View {
             selected = day
         })
         .accessibilityLabel("\(Dates.formatFullDate(day)) schedule")
+    }
+
+    private func previewDrop(_ ids: Set<String>, anchor: String, day: String, time: String?) -> Bool {
+        let tasks = model.tasks.filter { ids.contains($0.id) }
+        guard tasks.count == ids.count else { return false }
+        let proposals = TaskCalendar.preview(tasks, anchor: anchor, day: day, time: time)
+        guard proposals.count == tasks.count else { return false }
+        model.calendarDropPreview = .init(proposals: proposals, target: composerTarget)
+        return true
     }
 
     private struct TimelineItem {
@@ -652,7 +679,8 @@ struct TimelineView: View {
         var result = tasks.compactMap { task -> TimelineItem? in
             guard let due = task.dueTime else { return nil }
             let minute = TaskCalendar.minutes(due)
-            return TimelineItem(task: task, slot: .init(id: "task." + task.id, start: minute, end: minute + minimumMinutes))
+            let end = min(1440, minute + max(minimumMinutes, task.timing.scheduledMinutes ?? 0))
+            return TimelineItem(task: task, slot: .init(id: "task." + task.id, start: minute, end: end))
         }
         if let range = CalendarOccurrence.range(day, through: day) {
             result += events.map { event in

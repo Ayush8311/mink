@@ -36,7 +36,7 @@ struct WindowHabitsPage: View {
                                       onEdit: { form = .edit($0) }, onDuplicate: { form = .duplicate($0) }, onAdd: { form = .new })
                 }
             }
-            if !model.habits.isEmpty {
+            if model.prefs.showHabitInsights && !model.habits.isEmpty {
                 DisclosureGroup("Habit Insights", isExpanded: $insightsExpanded) {
                     VStack(alignment: .leading, spacing: 12) {
                         if model.prefs.showHabitHeatmap { HabitHeatmapView(jump: go) }
@@ -60,7 +60,7 @@ struct WindowHabitsPage: View {
         .onChange(of: model.habitDetailRequest, initial: true) { _, request in
             if let request, request.target == .window {
                 model.habitDetailRequest = nil
-                form = .edit(request.id)
+                form = request.duplicate ? .duplicate(request.id) : .edit(request.id)
             }
         }
         .onChange(of: model.newHabitTarget, initial: true) { _, target in
@@ -346,7 +346,7 @@ struct HabitGrid: View {
                                     ForEach(dates) { day in
                                         let occurrence = Stats.occurrence(habit, model.completions, day.key, today: today)
                                         let done = occurrence == .completed
-                                        CompletionSquare(done: done, future: day.future, today: day.today,
+                                        CompletionSquare(done: done, future: day.future, today: day.today && model.prefs.highlightHabitToday,
                                                          size: compact ? 23 : 25, palette: HabitPalette.of(habit.color),
                                                          unavailable: occurrence.eligible || occurrence == .future ? nil : occurrence.label,
                                                          marker: done ? nil : occurrence.symbol, label: habit.name + ", " + day.label) {
@@ -366,6 +366,7 @@ struct HabitGrid: View {
                                 }
                                 .overlay(alignment: .bottom) { Divider() }
                             }
+                            if model.prefs.showHabitDailyProgress {
                             HStack(spacing: 0) {
                                 Color.clear.frame(width: labelWidth, height: rowHeight)
                                 ForEach(dates) { day in
@@ -379,6 +380,7 @@ struct HabitGrid: View {
                                     .help("\(done) of \(due.count)")
                                     .accessibilityLabel("\(day.label), \(done) of \(due.count) completed")
                                 }
+                            }
                             }
                         } header: {
                             HStack(spacing: 0) {
@@ -484,7 +486,7 @@ struct HabitGrid: View {
                             Button("Move Down") { moveHabit(habit.id, by: 1) }.disabled(habit.id == habits.last?.id)
                         }
                 }
-                if end == habits.count {
+                if end == habits.count && model.prefs.showHabitDailyProgress {
                     Text("Daily progress").font(.caption).foregroundStyle(.secondary)
                         .padding(.leading, 8)
                         .frame(width: width, height: rowHeight, alignment: .leading)
@@ -505,7 +507,7 @@ struct HabitGrid: View {
     }
 
     private func tint(_ day: Day) -> Color {
-        day.today ? accent.tint : (day.weekend ? W.weekend : .clear)
+        day.today && model.prefs.highlightHabitToday ? accent.tint : (day.weekend ? W.weekend : .clear)
     }
 
     private struct Day: Identifiable {
@@ -559,22 +561,27 @@ struct PanelHabitsPage: View {
     @State private var reset = 0
     @State private var insightsExpanded = false
 
+    private var monthly: Bool {
+        (expanded ? model.prefs.expandedHabitPeriod : model.prefs.compactHabitPeriod) == .month
+    }
+
     var body: some View {
         let cursor = model.habitPanelCursor
-        let days = expanded ? Dates.monthDays(cursor) : Dates.weekDays(cursor)
+        let days = monthly ? Dates.monthDays(cursor) : Dates.weekDays(cursor)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(expanded ? Dates.formatMonthYear(cursor) : Dates.formatWeekRange(days[0]))
+                Text(monthly ? Dates.formatMonthYear(cursor) : Dates.formatWeekRange(days[0]))
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                IconButton(symbol: "chevron.left", label: expanded ? "Previous month" : "Previous week") { step(-1) }
-                IconButton(symbol: "chevron.right", label: expanded ? "Next month" : "Next week") { step(1) }
+                IconButton(symbol: "chevron.left", label: monthly ? "Previous month" : "Previous week") { step(-1) }
+                IconButton(symbol: "chevron.right", label: monthly ? "Next month" : "Next week") { step(1) }
                 Button("Today") {
                     model.habitPanelCursor = model.today
                     model.habitPanelWeekAnchors[Dates.monthStart(model.today)] = model.today
                     reset += 1
                 }
             }
+            FeatureGuideBanner(guide: .habit)
             if model.prefs.habitSummary {
                 let progress = Stats.overallProgress(model.habits, model.completions, Stats.eligibleKeys(days, today: model.today))
                 Text("\(progress.done) of \(progress.total) scheduled check-ins complete")
@@ -583,11 +590,11 @@ struct PanelHabitsPage: View {
             if model.habits.isEmpty {
                 EmptyLine(symbol: "leaf", text: "Add a habit to start tracking.")
             } else {
-                HabitGrid(days: days, wide: !expanded, compact: !expanded, maxHeight: expanded ? 420 : (insightsExpanded ? 300 : 635), scrollKey: "panel", reset: reset,
+                HabitGrid(days: days, wide: !monthly, compact: !expanded, maxHeight: expanded ? 420 : (insightsExpanded ? 300 : 635), scrollKey: "panel", reset: reset,
                           onEdit: { form = .edit($0) }, onDuplicate: { form = .duplicate($0) })
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            if !model.habits.isEmpty {
+            if model.prefs.showHabitInsights && !model.habits.isEmpty {
                 DisclosureGroup("Habit Insights", isExpanded: $insightsExpanded) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
@@ -612,7 +619,7 @@ struct PanelHabitsPage: View {
         .onChange(of: model.habitDetailRequest, initial: true) { _, request in
             if let request, request.target == .panel {
                 model.habitDetailRequest = nil
-                form = .edit(request.id)
+                form = request.duplicate ? .duplicate(request.id) : .edit(request.id)
             }
         }
         .onChange(of: model.newHabitTarget, initial: true) { _, target in
@@ -623,7 +630,7 @@ struct PanelHabitsPage: View {
 
     private func step(_ delta: Int) {
         let cursor = model.habitPanelCursor
-        if expanded {
+        if monthly {
             let month = Dates.shiftMonth(cursor, delta)
             model.habitPanelCursor = model.habitPanelWeekAnchors[month] ?? (Dates.sameMonth(month, model.today) ? model.today : month)
         } else {

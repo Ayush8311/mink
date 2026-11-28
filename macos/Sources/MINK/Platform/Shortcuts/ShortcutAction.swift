@@ -3,13 +3,13 @@ import Carbon.HIToolbox
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General", appearance = "Appearance", notifications = "Notifications", layout = "Layout"
-    case shortcuts = "Keyboard Shortcuts", sync = "Sync & Account", about = "About", calendar = "Calendar", focus = "Focus", panelWindow = "Panel & Window", menuBar = "Menu Bar", todayDashboard = "Today Dashboard", habitPreferences = "Habits"
+    case shortcuts = "Keyboard Shortcuts", sync = "Account & Sync", about = "About", calendar = "Calendar", focus = "Focus", panelWindow = "Panel & Window", menuBar = "Menu Bar", todayDashboard = "Today Dashboard", habitPreferences = "Habits", taskPreferences = "Tasks", advanced = "Advanced"
     var id: Self { self }
 }
 
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
-    case general, appearance, notifications, layout, shortcuts, syncSettings, about, calendarSettings, focusSettings, panelSettings, menuBarSettings, dashboardSettings, habitSettings
+    case general, appearance, notifications, layout, shortcuts, syncSettings, about, calendarSettings, focusSettings, panelSettings, menuBarSettings, dashboardSettings, habitSettings, taskSettings, advancedSettings
     case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks, commandPalette, focusStart, focusPause, focusHistory, panelPin
 
     var id: Self { self }
@@ -40,6 +40,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .menuBarSettings: .menuBar
         case .dashboardSettings: .todayDashboard
         case .habitSettings: .habitPreferences
+        case .taskSettings: .taskPreferences
+        case .advancedSettings: .advanced
         default: nil
         }
     }
@@ -103,6 +105,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .menuBarSettings: key = kVK_ANSI_M; flags |= optionKey
         case .dashboardSettings: key = kVK_ANSI_D; flags |= optionKey
         case .habitSettings: key = kVK_ANSI_J; flags |= optionKey
+        case .taskSettings: key = kVK_ANSI_T; flags |= optionKey
+        case .advancedSettings: key = kVK_ANSI_A; flags |= optionKey
         case .focusStart: key = kVK_ANSI_F; flags |= optionKey
         case .focusPause: key = kVK_ANSI_R; flags |= optionKey
         case .focusHistory: key = kVK_ANSI_H; flags |= optionKey | shiftKey

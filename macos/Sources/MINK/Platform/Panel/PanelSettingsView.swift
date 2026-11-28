@@ -42,7 +42,7 @@ struct PanelSettingsView: View {
             Text("Full-screen availability depends on macOS window management. Reduce Motion takes precedence.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            Toggle("Show on screen-edge hover", isOn: $prefs.panelOptions.hover)
+            Toggle("Show on screen-edge hover", isOn: $prefs.panelOptions.hover).settingsAnchor("edge-hover")
             if prefs.panelOptions.hover {
                 Toggle("Allow hovering on any display", isOn: $prefs.panelOptions.hoverAnyDisplay)
                 VStack(alignment: .leading) {

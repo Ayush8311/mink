@@ -20,6 +20,7 @@ struct BulkTaskActions: View {
             Button("Tomorrow") {
                 apply(.schedule(.day(Dates.addDays(model.today, 1))), title: "Scheduled tasks for tomorrow", symbol: "calendar")
             }
+            Button("Choose Date…") { model.bulkTaskRequest = .init(ids: ids, target: target, action: .schedule) }
         }
         Menu("Priority") {
             Button("None") { priority(nil) }
@@ -105,7 +106,7 @@ extension View {
 
 
 struct BulkTaskRequest: Identifiable {
-    enum Action { case delete, reminders }
+    enum Action { case delete, reminders, schedule }
     let id = UUID()
     let ids: Set<String>
     let target: ComposerRequest.Target
@@ -133,11 +134,41 @@ private struct BulkTaskPresentation: ViewModifier {
                 Text("This removes \(captured.ids.count) tasks and cancels their pending reminders. You can undo this during this session.")
             }
             .sheet(item: Binding(
-                get: { request(.reminders) },
-                set: { if $0 == nil && request(.reminders) != nil { model.bulkTaskRequest = nil } }
+                get: { request(.reminders) ?? request(.schedule) },
+                set: { if $0 == nil, request(.reminders) != nil || request(.schedule) != nil { model.bulkTaskRequest = nil } }
             )) { request in
-                BulkReminderForm(request: request).environment(model)
+                if request.action == .schedule { BulkScheduleForm(ids: request.ids).environment(model) }
+                else { BulkReminderForm(request: request).environment(model) }
             }
+    }
+}
+
+private struct BulkScheduleForm: View {
+    @Environment(AppModel.self) private var model
+    let ids: Set<String>
+    @State private var date = Date()
+    @State private var allDay = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Reschedule \(ids.count) Tasks").font(.headline)
+            DatePicker("Date", selection: $date, displayedComponents: .date)
+            Toggle("Make every task all-day", isOn: $allDay)
+            Text(allDay ? "Removes the selected tasks’ start times." : "Scheduled tasks keep their current start times.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.bulkTaskRequest = nil }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let day = Dates.toKey(date)
+                    let destination: MinkStore.TaskScheduleDestination = allDay ? .allDay(day) : .day(day)
+                    model.changeTasks(ids, action: .schedule(destination), title: "Rescheduled \(ids.count) tasks", symbol: "calendar")
+                    model.bulkTaskRequest = nil
+                }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(17)
+        .frame(width: 375)
     }
 }
 

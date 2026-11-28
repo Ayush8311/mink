@@ -45,10 +45,23 @@ final class AppModel {
         }
     }
 
+    var reminderOwner: String? {
+        searchHasCurrentAccountData ? snapshotOwner ?? "local" : nil
+    }
+
+    func notificationPreferencesChanged() {
+        notifications.registerActions()
+        refreshNotifications()
+    }
+
     private func refreshNotifications() {
         // Offscreen fixture capture must never touch the running app's pending requests.
         guard !Config.isPreview else { return }
         reminderRefresh?.cancel()
+        guard let owner = reminderOwner else {
+            notifications.reconcile([], owner: nil) { _ in nil }
+            return
+        }
         let tasks = tasks, habits = habits, completions = completions
         let configurations = reminderConfigurations
         reminderRefresh = Task {
@@ -68,7 +81,14 @@ final class AppModel {
                 }
                 return taskEvents + habitEvents
             }.value
-            if !Task.isCancelled { notifications.reconcile(events) }
+            if !Task.isCancelled && reminderOwner == owner {
+                let nowDay = today
+                notifications.reconcile(events, owner: owner) { target in
+                    let key = ReminderConfiguration.key(target.id, habit: target.kind == .habit)
+                    guard configurations[key]?.enabled == true else { return nil }
+                    return target.snoozeTitle(tasks: tasks, habits: habits, completions: completions, today: nowDay)
+                }
+            }
         }
     }
 
@@ -81,12 +101,12 @@ final class AppModel {
     private(set) var auth: AuthState = .signedOut
     private var snapshotOwner: String?
     private(set) var signingOut = false
-    var calendarAccountScope: String? {
+    var deviceAccountScope: String? {
         guard searchHasCurrentAccountData else { return nil }
         return (snapshotOwner ?? "local") + ":"
     }
     var linkedCalendarEvents: Set<String> {
-        guard let scope = calendarAccountScope else { return [] }
+        guard let scope = deviceAccountScope else { return [] }
         return Set(appleCalendar.links.compactMap { $0.key.hasPrefix(scope) ? $0.value : nil })
     }
     var searchHasCurrentAccountData: Bool {
@@ -118,11 +138,21 @@ final class AppModel {
     var focusQuickAdd = 0
     var settingsCategory: SettingsCategory = .general
     var settingsAnchor: String?
+    var settingsHighlight: String?
+    private(set) var settingsSearchRevision = 0
+
+    func openSetting(_ entry: SettingsSearchEntry) {
+        settingsCategory = entry.category
+        settingsCategoryOpen = true
+        settingsAnchor = entry.anchor
+        settingsSearchRevision += 1
+    }
     var dashboardSettingsMode = DashboardMode.compact
     var newHabitTarget: ComposerRequest.Target?
     struct HabitDetailRequest: Equatable {
         var id: String
         var target: ComposerRequest.Target
+        var duplicate = false
     }
     var habitDetailRequest: HabitDetailRequest?
     var habitDecision: HabitDecision?
@@ -189,19 +219,31 @@ final class AppModel {
 
     func composeNew(_ target: ComposerRequest.Target, page: Page) {
         let context = taskCreationContext(target, page: page)
-        compose(target, date: context.date, listId: context.listID)
+        compose(target, date: context.date, listId: context.listID, explicitList: true)
     }
 
     func taskCreationContext(_ target: ComposerRequest.Target, page: Page) -> (date: String?, listID: String?) {
         let day = page == .today ? today : (page == .tasks && calendarVisible(in: target) ? calendarDay ?? today : nil)
-        return (day, page == .tasks ? openListId.flatMap { $0.isEmpty ? nil : $0 } : nil)
+        let list = page == .tasks ? openListId : nil
+        return (day, list.map { $0.isEmpty ? nil : $0 } ?? defaultTaskListID)
+    }
+
+    var defaultTaskListID: String? {
+        guard let scope = deviceAccountScope, let id = prefs.defaultTaskLists[scope],
+              lists.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    func setDefaultTaskList(_ id: String?) {
+        if let scope = deviceAccountScope { prefs.defaultTaskLists[scope] = id }
     }
 
     /// The Add/Edit Task popup currently shown (⌘T, calendar, Add buttons).
     var composer: ComposerRequest?
 
-    func compose(_ target: ComposerRequest.Target, task: TaskItem? = nil, date: String? = nil, time: String? = nil, listId: String? = nil, focusSubtasks: Bool = false) {
-        composer = ComposerRequest(task: task, date: date, time: time, listId: listId, target: target, focusSubtasks: focusSubtasks)
+    func compose(_ target: ComposerRequest.Target, task: TaskItem? = nil, date: String? = nil, time: String? = nil, listId: String? = nil, focusSubtasks: Bool = false, explicitList: Bool = false) {
+        let resolved = explicitList ? listId : listId ?? defaultTaskListID
+        composer = ComposerRequest(task: task, date: date, time: time, listId: resolved, target: target, focusSubtasks: focusSubtasks)
     }
 
     func duplicateTask(_ task: TaskItem, target: ComposerRequest.Target) {
@@ -211,9 +253,11 @@ final class AppModel {
     func quickAddToday(_ name: String, target: ComposerRequest.Target) {
         let parsed = prefs.parseTaskInput ? TaskCapture.parse(name, lists: lists) : .init()
         if settings.notifyNewTasks || !parsed.matches.isEmpty || !parsed.issues.isEmpty {
-            composer = ComposerRequest(task: nil, date: today, time: nil, listId: nil, target: target, initialName: name)
+            composer = ComposerRequest(task: nil, date: today, time: nil, listId: defaultTaskListID, target: target, initialName: name)
         } else {
-            addTask(TaskFields(name: name, dueDate: today))
+            var fields = TaskFields(name: name, dueDate: today, priority: prefs.defaultTaskPriority, listId: defaultTaskListID)
+            fields.timing = .init(effortMinutes: prefs.defaultTaskEffort)
+            addTask(fields)
         }
     }
 
@@ -309,6 +353,7 @@ final class AppModel {
 
     func start() {
         guard let store, let engine else { return }
+        notifications.setup(prefs)
         Task {
             await store.setOnChange { change in
                 Task { @MainActor [weak self] in self?.storeChanged(change) }
@@ -426,8 +471,9 @@ final class AppModel {
 
     func reload() async {
         guard let store, let snap = try? await store.snapshot() else { return }
+        let ownerChanged = snapshotOwner != snap.ownerID
         snapshotOwner = snap.ownerID
-        let remindersChanged = !loaded || snap.tasks != tasks || snap.habits != habits ||
+        let remindersChanged = !loaded || ownerChanged || snap.tasks != tasks || snap.habits != habits ||
             snap.completions != completions || snap.reminderConfigurations != reminderConfigurations
         // Assign only what changed, so views that read other parts don't re-render.
         if snap.habits != habits { habits = snap.habits }
@@ -439,12 +485,12 @@ final class AppModel {
         }
         if snap.settings != settings { settings = snap.settings }
         reminderConfigurations = snap.reminderConfigurations
+        if !loaded { loaded = true }
         if remindersChanged { refreshNotifications() }
         let p = (try? await store.pendingChanges()) ?? 0
         if p != pending { pending = p }
         if snap.priorityDay == today { todayPriorities = snap.todayPriorities }
         if snap.focusSessions != focusSessions { focusSessions = snap.focusSessions }
-        if !loaded { loaded = true }
         focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
         if let openListId, !openListId.isEmpty && !lists.contains(where: { $0.id == openListId }) { self.openListId = nil }
         // A section hidden (here or on another device) takes its pages with it.
@@ -470,6 +516,7 @@ final class AppModel {
         let previous = auth
         auth = state
         guard previous != state else { return }
+        refreshNotifications()
         focus.useAccount(snapshotOwner, available: searchHasCurrentAccountData)
         clearTaskHistory()
         Task { await realtime.stop() }
@@ -489,6 +536,7 @@ final class AppModel {
     /// The cloud keeps the data; this Mac's copy is removed. Pending changes go up first when possible.
     func signOut() async {
         signingOut = true
+        refreshNotifications()
         focus.useAccount(snapshotOwner, available: false)
         defer {
             signingOut = false
@@ -596,6 +644,7 @@ final class AppModel {
         }
     }
 
+    var calendarDropPreview: BulkCalendarDropRequest?
     var bulkTaskRequest: BulkTaskRequest?
     private(set) var selectedTaskIDs: Set<String> = []
     private var taskSelectionAnchor: String?
@@ -651,6 +700,7 @@ final class AppModel {
 
     private func clearTaskHistory() {
         bulkTaskRequest = nil
+        calendarDropPreview = nil
         calendarExportRequest = nil
         focusHistoryTarget = nil
         habitDetailRequest = nil
@@ -714,6 +764,9 @@ final class AppModel {
                     let ancestors = self.taskReplacementIDs.filter { $0.value == old.id }.keys
                     for ancestor in ancestors { self.taskReplacementIDs[ancestor] = new.id }
                     self.taskReplacementIDs[old.id] = new.id
+                    if let scope = self.deviceAccountScope {
+                        self.appleCalendar.moveLink(from: scope + old.id, to: scope + new.id)
+                    }
                 }
                 items = restored
             } else {
@@ -786,6 +839,9 @@ final class AppModel {
             guard let result = try await store.createTaskListForHistory(name),
                   let self, self.taskHistoryGeneration == generation else { return }
             if open { self.openListId = result.id }
+            if !self.prefs.expandNewLists && !self.collapsedTaskCards.contains(result.id) {
+                self.toggleTaskCard(result.id, completed: false)
+            }
             self.registerListChange(result.change, title: "Created task list")
         }
     }
@@ -868,6 +924,36 @@ final class AppModel {
             self.registerHistory(title, symbol: symbol) { store, undo in
                 try await store.replayHabitOccurrence(change, undo: undo)
             }
+        }
+    }
+
+    func respondToReminder(_ response: ReminderResponse) {
+        guard reminderOwner == response.owner else { return }
+        switch response.action {
+        case NotificationScheduler.completeAction where prefs.notificationQuickActions:
+            let owner = snapshotOwner
+            enqueueTaskHistory { [weak self] store, generation in
+                guard let result = try await store.completeReminder(response.target, expectedOwner: owner, actionID: response.identifier),
+                      let self, self.taskHistoryGeneration == generation else { return }
+                switch result {
+                case .tasks(let changes):
+                    self.registerHistory("Completed task", symbol: "checkmark.circle") { store, undo in
+                        try await store.replayTaskChanges(changes, undo: undo)
+                    }
+                case .habit(let id, let day):
+                    self.registerHistory("Completed habit", symbol: "checkmark.circle") { store, undo in
+                        try await store.replayCompletion(id, day: day, expected: undo, done: !undo)
+                    }
+                }
+            }
+        case NotificationScheduler.snoozeAction where prefs.notificationQuickActions:
+            let target = response.target
+            let configuration = reminders(for: target.id, habit: target.kind == .habit)
+            guard configuration.enabled,
+                  target.snoozeTitle(tasks: tasks, habits: habits, completions: completions, today: today) != nil else { return }
+            notifications.snooze(response)
+            refreshNotifications()
+        default: break
         }
     }
 

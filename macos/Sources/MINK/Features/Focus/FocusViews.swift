@@ -19,6 +19,7 @@ struct FocusModule: View {
             if let active = focus.active {
                 timer(active)
             } else {
+                FeatureGuideBanner(guide: .focus)
                 ready
             }
             let interval = CalendarOccurrence.range(model.today, through: model.today)
@@ -180,9 +181,13 @@ private struct FocusHistoryView: View {
                         }
                     }
                     Section("By Task List") {
-                        let grouped = Dictionary(grouping: sessions) { $0.association?.listName ?? "Independent" }
-                        ForEach(grouped.keys.sorted(), id: \.self) { name in
-                            LabeledContent(name, value: format(FocusStatistics.seconds(grouped[name] ?? [])))
+                        let grouped = Dictionary(grouping: sessions) { session in
+                            session.association.map { "list:" + ($0.listID ?? "general") } ?? "independent"
+                        }
+                        ForEach(grouped.keys.sorted(), id: \.self) { id in
+                            let records = grouped[id] ?? []
+                            let name = records.first?.association?.listName ?? "Independent"
+                            LabeledContent(name, value: format(FocusStatistics.seconds(records)))
                         }
                     }
                 }

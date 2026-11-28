@@ -89,6 +89,12 @@ final class Preferences {
     /// ⌘T opens the Add Task popup (inside MINK only).
     var parseTaskInput: Bool { didSet { d.set(parseTaskInput, forKey: "parseTaskInput") } }
     var addTaskShortcut: Bool { didSet { d.set(addTaskShortcut, forKey: "addTaskShortcut") } }
+    var startupPresentation: StartupPresentation { didSet { d.set(startupPresentation.rawValue, forKey: "startupPresentation") } }
+    var keepDockIcon: Bool { didSet { d.set(keepDockIcon, forKey: "keepDockIcon") } }
+    var contextualComposer: Bool { didSet { d.set(contextualComposer, forKey: "contextualComposer") } }
+    var compactHabitPeriod: HabitPanelPeriod { didSet { d.set(compactHabitPeriod.rawValue, forKey: "compactHabitPeriod") } }
+    var expandedHabitPeriod: HabitPanelPeriod { didSet { d.set(expandedHabitPeriod.rawValue, forKey: "expandedHabitPeriod") } }
+
     var lastPage: Page { didSet { d.set(lastPage.rawValue, forKey: "lastPage") } }
 
     var globalShortcuts: [String: Shortcut] { didSet { d.set(try? JSONEncoder().encode(globalShortcuts), forKey: "globalCommands") } }
@@ -115,6 +121,21 @@ final class Preferences {
         return action.defaultShortcut
     }
 
+    var featureGuidesEnabled: Bool { didSet { d.set(featureGuidesEnabled, forKey: "featureGuidesEnabled") } }
+    var seenFeatureGuides: Set<String> { didSet { d.set(Array(seenFeatureGuides), forKey: "seenFeatureGuides") } }
+
+    var contentDensity: ContentDensity { didSet { d.set(contentDensity.rawValue, forKey: "contentDensity") } }
+    var interfaceTextSize: InterfaceTextSize { didSet { d.set(interfaceTextSize.rawValue, forKey: "interfaceTextSize") } }
+    var hoverEffects: Bool { didSet { d.set(hoverEffects, forKey: "hoverEffects") } }
+    var defaultTaskLists: [String: String] { didSet { d.set(defaultTaskLists, forKey: "defaultTaskLists") } }
+    var defaultTaskPriority: Priority? { didSet { d.set(defaultTaskPriority?.rawValue, forKey: "defaultTaskPriority") } }
+    var defaultTaskEffort: Int { didSet { d.set(defaultTaskEffort, forKey: "defaultTaskEffort") } }
+    var showTaskNotesBadge: Bool { didSet { d.set(showTaskNotesBadge, forKey: "showTaskNotesBadge") } }
+    var expandNewLists: Bool { didSet { d.set(expandNewLists, forKey: "expandNewLists") } }
+    var highlightHabitToday: Bool { didSet { d.set(highlightHabitToday, forKey: "highlightHabitToday") } }
+    var showHabitDailyProgress: Bool { didSet { d.set(showHabitDailyProgress, forKey: "showHabitDailyProgress") } }
+    var showHabitInsights: Bool { didSet { d.set(showHabitInsights, forKey: "showHabitInsights") } }
+
     var glassIntensity: Double { didSet { d.set(glassIntensity, forKey: "glassIntensity") } }
     var followsSystemAccent: Bool { didSet { d.set(followsSystemAccent, forKey: "systemAccent") } }
     var accentHex: String { didSet { d.set(accentHex, forKey: "accentHex") } }
@@ -139,6 +160,9 @@ final class Preferences {
     }
 
     var showCurrentTime: Bool { didSet { d.set(showCurrentTime, forKey: "showCalendarCurrentTime") } }
+
+    var notificationQuickActions: Bool { didSet { d.set(notificationQuickActions, forKey: "notificationQuickActions") } }
+    var snoozeMinutes: Int { didSet { d.set(snoozeMinutes, forKey: "snoozeMinutes") } }
 
     var panelOptions: PanelPreferences { didSet { d.set(try? JSONEncoder().encode(panelOptions.normalized()), forKey: "panelOptions") } }
 
@@ -168,6 +192,19 @@ final class Preferences {
         disabledGlobalShortcuts = Set(d.stringArray(forKey: "disabledGlobalCommands") ?? [])
         customShortcuts = d.data(forKey: "localShortcuts").flatMap { try? JSONDecoder().decode([String: Shortcut].self, from: $0) } ?? [:]
         disabledShortcuts = Set(d.stringArray(forKey: "disabledLocalShortcuts") ?? [])
+        featureGuidesEnabled = d.object(forKey: "featureGuidesEnabled") as? Bool ?? true
+        seenFeatureGuides = Set(d.stringArray(forKey: "seenFeatureGuides") ?? [])
+        contentDensity = ContentDensity(rawValue: d.string(forKey: "contentDensity") ?? "") ?? .comfortable
+        interfaceTextSize = InterfaceTextSize(rawValue: d.string(forKey: "interfaceTextSize") ?? "") ?? .standard
+        hoverEffects = d.object(forKey: "hoverEffects") as? Bool ?? true
+        defaultTaskLists = d.dictionary(forKey: "defaultTaskLists") as? [String: String] ?? [:]
+        defaultTaskPriority = Priority(rawValue: d.string(forKey: "defaultTaskPriority") ?? "")
+        defaultTaskEffort = min(1440, max(0, d.integer(forKey: "defaultTaskEffort")))
+        showTaskNotesBadge = d.object(forKey: "showTaskNotesBadge") as? Bool ?? true
+        expandNewLists = d.object(forKey: "expandNewLists") as? Bool ?? true
+        highlightHabitToday = d.object(forKey: "highlightHabitToday") as? Bool ?? true
+        showHabitDailyProgress = d.object(forKey: "showHabitDailyProgress") as? Bool ?? true
+        showHabitInsights = d.object(forKey: "showHabitInsights") as? Bool ?? true
         glassIntensity = min(1, max(0, d.object(forKey: "glassIntensity") as? Double ?? 0.4))
         followsSystemAccent = d.object(forKey: "systemAccent") as? Bool ?? true
         accentHex = d.string(forKey: "accentHex") ?? "#4a9466"
@@ -180,6 +217,9 @@ final class Preferences {
         let snap = d.integer(forKey: "calendarSnapMinutes")
         calendarSnapMinutes = [5, 10, 15, 30, 60].contains(snap) ? snap : 15
         showCurrentTime = d.object(forKey: "showCalendarCurrentTime") as? Bool ?? true
+        notificationQuickActions = d.object(forKey: "notificationQuickActions") as? Bool ?? true
+        let snooze = d.integer(forKey: "snoozeMinutes")
+        snoozeMinutes = ReminderSnooze.choices.contains(snooze) ? snooze : 15
         panelOptions = (d.data(forKey: "panelOptions").flatMap { try? JSONDecoder().decode(PanelPreferences.self, from: $0) } ?? .init()).normalized()
         focusOptions = (d.data(forKey: "focusOptions").flatMap { try? JSONDecoder().decode(FocusOptions.self, from: $0) } ?? .init()).normalized()
         showFocusMiniTimer = d.bool(forKey: "showFocusMiniTimer")
@@ -203,11 +243,38 @@ final class Preferences {
         edgeGesture = d.object(forKey: "edgeGesture") as? Bool ?? false
         parseTaskInput = d.object(forKey: "parseTaskInput") as? Bool ?? true
         addTaskShortcut = d.object(forKey: "addTaskShortcut") as? Bool ?? true
+        startupPresentation = StartupPresentation(rawValue: d.string(forKey: "startupPresentation") ?? "") ?? .standard
+        keepDockIcon = d.bool(forKey: "keepDockIcon")
+        contextualComposer = d.bool(forKey: "contextualComposer")
+        compactHabitPeriod = HabitPanelPeriod(rawValue: d.string(forKey: "compactHabitPeriod") ?? "") ?? .week
+        expandedHabitPeriod = HabitPanelPeriod(rawValue: d.string(forKey: "expandedHabitPeriod") ?? "") ?? .month
         lastPage = Page.destination(d.string(forKey: "lastPage") ?? "") ?? .today
         if !Config.isPreview, d.object(forKey: "panelMode.tasks") == nil, d.object(forKey: "calendarVisible") != nil {
             d.set((calendarVisible ? PanelMode.expanded : .compact).rawValue, forKey: "panelMode.tasks")
         }
     }
+}
+
+enum StartupPresentation: String, CaseIterable, Identifiable {
+    case standard = "MINK Default", background = "Run in Background", panel = "Open Panel", window = "Open Full Window"
+    var id: Self { self }
+}
+
+enum HabitPanelPeriod: String, CaseIterable, Identifiable {
+    case week = "Week", month = "Month"
+    var id: Self { self }
+}
+
+enum ContentDensity: String, CaseIterable, Identifiable {
+    case comfortable = "Comfortable", compact = "Compact"
+    var id: Self { self }
+    var taskPadding: CGFloat { self == .compact ? 5 : 8 }
+}
+
+enum InterfaceTextSize: String, CaseIterable, Identifiable {
+    case standard = "Standard", larger = "Larger"
+    var id: Self { self }
+    var points: CGFloat { self == .standard ? 13 : 15 }
 }
 
 enum MiniTimerPosition: String, CaseIterable, Identifiable {

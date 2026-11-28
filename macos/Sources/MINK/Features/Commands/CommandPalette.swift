@@ -71,6 +71,7 @@ struct CommandPalette: View {
                 }
             }
             .padding(16)
+            FeatureGuideBanner(guide: .palette).padding(.horizontal, 8)
             Divider()
             if ordered.isEmpty {
                 ContentUnavailable(symbol: "magnifyingglass", title: "No results", message: "Try a task name or a shorter search.")
@@ -205,9 +206,7 @@ struct CommandPalette: View {
         values += SettingsSearchEntry.entries.map { entry in
             PaletteCommand(id: "setting." + entry.title, title: entry.title, group: "Settings", symbol: entry.symbol,
                            detail: entry.category.rawValue, keywords: entry.keywords, disposition: .navigate) {
-                model.settingsCategory = entry.category
-                model.settingsAnchor = entry.anchor
-                model.settingsCategoryOpen = true
+                model.openSetting(entry)
                 shell.navigateFromPalette(to: .settings, target: target)
             }
         }
@@ -293,6 +292,10 @@ struct CommandPalette: View {
             values.append(.init(id: "habit." + habit.id, title: habit.name, group: "Habits", symbol: "leaf",
                                 detail: Schedule.describe(habit.schedule), keywords: "habit routine details insights", disposition: .navigate) {
                 shell.openHabitFromPalette(habit.id, target: target)
+            })
+            values.append(.init(id: "habit.duplicate." + habit.id, title: "Duplicate " + habit.name, group: "Habits",
+                                symbol: "plus.square.on.square", keywords: "copy habit schedule", disposition: .navigate) {
+                shell.openHabitFromPalette(habit.id, target: target, duplicate: true)
             })
             let occurrence = Stats.occurrence(habit, model.completions, model.today, today: model.today)
             if occurrence.eligible {

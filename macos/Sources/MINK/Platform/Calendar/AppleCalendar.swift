@@ -62,6 +62,11 @@ private actor CalendarEventStore {
         }.sorted { ($0.start, $0.title, $0.eventID) < ($1.start, $1.title, $1.eventID) }
     }
 
+    func calendarID(for eventID: String) -> String? {
+        guard AppleCalendarAccess.current == .full else { return nil }
+        return store.event(withIdentifier: eventID)?.calendar?.calendarIdentifier
+    }
+
     /// Updates only an event previously created by this integration. A missing link
     /// requires user action and never creates a replacement.
     func save(_ export: CalendarExport, linkedID: String?) throws -> String {
@@ -218,6 +223,17 @@ final class AppleCalendar {
     }
 
     func link(for key: String) -> String? { links[key] }
+
+    func currentCalendarID(for linkKey: String) async -> String? {
+        guard available, let eventID = links[linkKey] else { return nil }
+        return await provider.calendarID(for: eventID)
+    }
+
+    func moveLink(from source: String, to destination: String) {
+        guard links[destination] == nil, let id = links.removeValue(forKey: source) else { return }
+        links[destination] = id
+        prefs.d.set(links, forKey: "appleCalendarLinks")
+    }
 
     func unlink(_ key: String) {
         links.removeValue(forKey: key)
