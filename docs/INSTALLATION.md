@@ -14,4 +14,4 @@ For updates, install over the existing app. Export a backup first when moving fr
 
 ## Web
 
-Open [the hosted app](https://ayush8311.github.io/mink/) in your browser. Use the same browser profile and origin for local data. Export a backup before changing browser profiles or clearing site data.
+Open [the hosted app](https://ayush8311.github.io/mink/) in your browser. Use the same browser profile and origin for local data. Export a backup before changing browser profiles or clearing site data. If an older home-screen shortcut still opens the former project path, open the new URL in the same browser profile and reinstall the shortcut from there.
