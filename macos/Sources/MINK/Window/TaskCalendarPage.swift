@@ -271,6 +271,9 @@ struct TaskChip: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(listBorder))
                 .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
         }
+        .background {
+            if !selectionScope.isEmpty { TaskSelectionRegion(id: task.id, scope: selectionScope) }
+        }
         .contextMenu {
             if group.count > 1 { BulkTaskActions(ids: group) }
             else { TaskCalendarMenu(task: task) }

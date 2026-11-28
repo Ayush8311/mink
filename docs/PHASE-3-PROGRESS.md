@@ -26,3 +26,11 @@
 - Added habit edits, habit check-ins and task-list ordering to session history. Added selection in Today and calendar grids, confirmed bulk deletion, native task-list context menus and editable habit duplication. Habit duplication requires a unique name before the copy is saved.
 - Tests now include reminder history, stable local restoration, and check-in conflict handling. All 72 tests in 10 suites passed. The Dev release bundle built and passed strict signature verification. The snapshot helper now selects the Dev bundle on this branch and reports failed launches.
 - Remaining 3A work includes reversible list and habit creation, robust native keyboard scope and context-selection verification, and visual checks.
+
+### 3A interaction checkpoint
+
+- Added local-only Undo and Redo for task-list creation and deletion, including cascading task relationships, and for habit creation. List renaming and colour edits are reversible in both configurations. Synced list creation/deletion and habit creation still follow permanent tombstone semantics.
+- Added contextual-click selection, keyboard range navigation, session-scoped Select Tasks, and date-specific habit cell actions. Interaction behavior is compiled and remains pending desktop verification.
+- All 74 tests in 10 suites passed. New coverage verifies list-cascade replay and rejection of a conflicting edit received from a second fake-sync device. The Dev release bundle built and passed strict signature verification.
+- Remaining acceptance gaps: interactive keyboard and drag verification, mixed-group timed placement previews, and stable synced restoration for list and habit lifetime operations. Group timed drops with mixed schedules are rejected safely. Retest native controls in the signed Dev bundle when the graphical session is available.
+- Next milestone after this checkpoint: 3B. Start with a local parser and ranked search tests, then wire the floating command palette and capture composer into Shell and the shortcut registry.

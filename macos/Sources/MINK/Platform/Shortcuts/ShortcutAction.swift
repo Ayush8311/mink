@@ -10,7 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
     case general, appearance, notifications, layout, shortcuts, syncSettings, about
-    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo
+    case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks
 
     var id: Self { self }
 
@@ -42,7 +42,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         if page != nil { return "Navigation" }
         if category != nil { return "Settings" }
         switch self {
-        case .newTask, .quickAdd: return "Tasks"
+        case .newTask, .quickAdd, .selectTasks: return "Tasks"
         case .newHabit: return "Habits"
         case .calendarToday: return "Calendar"
         default: return "Application"
@@ -61,6 +61,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .panelMode: return "Toggle Panel Size"
         case .undo: return "Undo"
         case .redo: return "Redo"
+        case .selectTasks: return "Select Tasks"
         default: return rawValue
         }
     }
@@ -83,6 +84,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .quickAdd: key = kVK_ANSI_N
         case .calendarToday: key = kVK_ANSI_T; flags |= shiftKey
         case .syncNow: key = kVK_ANSI_R
+        case .selectTasks: key = kVK_ANSI_A
         case .undo: key = kVK_ANSI_Z
         case .redo: key = kVK_ANSI_Z; flags |= shiftKey
         case .panelMode: key = kVK_ANSI_E; flags |= shiftKey

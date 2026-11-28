@@ -82,6 +82,7 @@ final class AppModel {
         didSet {
             if Page.main.contains(page) || page == .settings { prefs.lastPage = page }
             if page != oldValue {
+                clearTaskSelection()
                 // The current and the previous page stay alive (see PageHost).
                 alivePages = Array(([page] + alivePages.filter { $0 != page }).prefix(2))
                 onPageChange?()
@@ -225,7 +226,7 @@ final class AppModel {
         var opened: MinkStore?
         var failure: String?
         do {
-            opened = try MinkStore(path: Self.databasePath(), localOnly: offline)
+            opened = try MinkStore(path: Self.databasePath(), localOnly: offline || !api.isConfigured)
         } catch {
             // Never fall back to an empty database silently: say so and keep the file.
             failure = "MINK couldn't open its database: \(error)"
@@ -525,18 +526,33 @@ final class AppModel {
     var bulkTaskRequest: BulkTaskRequest?
     private(set) var selectedTaskIDs: Set<String> = []
     private var taskSelectionAnchor: String?
+    private var taskNavigationID: String?
+    private var activeTaskScope: [String] = []
 
     func clearTaskSelection() {
         selectedTaskIDs = []
         taskSelectionAnchor = nil
+        taskNavigationID = nil
+        activeTaskScope = []
     }
 
-    func selectTasks(_ ids: [String]) {
+    func selectTasks(_ ids: [String], scope: [String]? = nil) {
         selectedTaskIDs = Set(ids)
         taskSelectionAnchor = ids.first
+        taskNavigationID = ids.first
+        activeTaskScope = scope ?? ids
+    }
+
+    func selectAllInActiveTaskScope() -> Bool {
+        guard !activeTaskScope.isEmpty else { return false }
+        let available = Set(tasks.map(\.id))
+        selectTasks(activeTaskScope.filter { available.contains($0) })
+        return true
     }
 
     func selectTask(_ id: String, in scope: [String], extending: Bool) {
+        activeTaskScope = scope
+        taskNavigationID = id
         if extending, let taskSelectionAnchor,
            let start = scope.firstIndex(of: taskSelectionAnchor),
            let end = scope.firstIndex(of: id) {
@@ -545,6 +561,17 @@ final class AppModel {
             if selectedTaskIDs.remove(id) == nil { selectedTaskIDs.insert(id) }
             taskSelectionAnchor = id
         }
+    }
+
+    func selectAdjacentTask(in scope: [String], forward: Bool, extending: Bool) -> Bool {
+        guard !scope.isEmpty else { return false }
+        let offset = forward ? 1 : -1
+        let current = taskNavigationID.flatMap { scope.firstIndex(of: $0) } ?? (forward ? -1 : scope.count)
+        let index = min(max(current + offset, 0), scope.count - 1)
+        let id = scope[index]
+        if extending { selectTask(id, in: scope, extending: true) }
+        else { selectTasks([id], scope: scope) }
+        return true
     }
 
     var taskChangeError: String?
@@ -671,20 +698,53 @@ final class AppModel {
     }
 
     func addList(_ name: String, open: Bool = true) {
-        guard let store else { return }
-        Task {
-            if let id = try? await store.addTaskList(name), open { openListId = id }
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let result = try await store.createTaskListForHistory(name),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            if open { self.openListId = result.id }
+            self.registerListChange(result.change, title: "Created task list")
         }
     }
-    func renameList(_ id: String, _ name: String) { perform { try await $0.renameTaskList(id, name) } }
-    func setListColor(_ id: String, _ color: String) { perform { try await $0.setTaskListColor(id, color) } }
+
+    func renameList(_ id: String, _ name: String) { editList(id, name: name, title: "Renamed task list") }
+    func setListColor(_ id: String, _ color: String) { editList(id, color: color, title: "Changed list colour") }
+
+    private func editList(_ id: String, name: String? = nil, color: String? = nil, title: String) {
+        enqueueTaskHistory { [weak self] store, generation in
+            let change = try await store.editTaskListForHistory(id, name: name, color: color)
+            guard let self, self.taskHistoryGeneration == generation, let change else { return }
+            self.registerListChange(change, title: title)
+        }
+    }
+
     func deleteList(_ id: String, deletingTasks: Bool = false) {
         if openListId == id { openListId = nil }
-        perform { try await $0.deleteTaskList(id, deletingTasks: deletingTasks) }
+        enqueueTaskHistory { [weak self] store, generation in
+            let change = try await store.deleteTaskListForHistory(id, deletingTasks: deletingTasks)
+            guard let self, self.taskHistoryGeneration == generation else { return }
+            self.registerListChange(change, title: "Deleted task list")
+        }
     }
+
+    private func registerListChange(_ change: MinkStore.TaskListChange?, title: String) {
+        guard let change else { taskRedoHistory.removeAll(); return }
+        registerHistory(title, symbol: "folder") { store, undo in
+            try await store.replayTaskListChange(change, undo: undo)
+        }
+    }
+
     func reorderLists(_ ids: [String]) { perform { try await $0.reorderTaskLists(ids) } }
 
-    func addHabit(_ f: HabitFields, reminders: ReminderConfiguration? = nil) { perform { try await $0.addHabit(f, reminders: reminders) } }
+    func addHabit(_ f: HabitFields, reminders: ReminderConfiguration? = nil) {
+        enqueueTaskHistory { [weak self] store, generation in
+            guard let habit = try await store.createHabitForHistory(f, reminders: reminders),
+                  let self, self.taskHistoryGeneration == generation else { return }
+            guard store.localOnly else { self.taskRedoHistory.removeAll(); return }
+            self.registerHistory("Created habit", symbol: "plus.circle") { store, undo in
+                try await store.replayHabitCreation(habit, undo: undo)
+            }
+        }
+    }
     func updateHabit(_ id: String, _ f: HabitFields, reminders: ReminderConfiguration? = nil) {
         enqueueTaskHistory { [weak self] store, generation in
             guard let edit = try await store.editHabitForHistory(id, f, reminders: reminders),

@@ -64,6 +64,9 @@ struct TaskRowView: View {
             else if priorityTint { outline.strokeBorder(W.border) }
         }
         .onHover { hover = $0 }
+        .background {
+            if !selectionScope.isEmpty { TaskSelectionRegion(id: task.id, scope: selectionScope) }
+        }
         .contextMenu {
             let group = model.selectedTaskIDs.intersection(selectionScope)
             if isSelected && group.count > 1 { BulkTaskActions(ids: group) }

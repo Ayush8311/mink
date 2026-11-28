@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Observation
 import ServiceManagement
 import UserNotifications
@@ -33,8 +34,19 @@ final class Shell {
     func start() {
         applyShortcut()
         statusItem.setVisible(!Config.isDevelopment && model.prefs.showInMenuBar)
-        keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, !self.recordingShortcut, let command = Shortcut(event: event) else { return event }
+        keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .rightMouseDown]) { [weak self] event in
+            guard let self, !self.recordingShortcut else { return event }
+            if event.type == .rightMouseDown {
+                TaskSelectionRegion.contextualSelection(event, model: self.model)
+                return event
+            }
+            if event.keyCode == UInt16(kVK_Escape), let window = event.window,
+               window.sheetParent == nil, window.attachedSheet == nil,
+               !(window.firstResponder is NSText), !self.model.selectedTaskIDs.isEmpty {
+                self.model.clearTaskSelection()
+                return nil
+            }
+            guard let command = Shortcut(event: event) else { return event }
             guard let action = ShortcutAction.allCases.first(where: { self.model.prefs.binding(for: $0) == command }) else { return event }
             return self.runShortcut(action, in: event.window) ? nil : event
         }
@@ -135,6 +147,9 @@ final class Shell {
             } else if action == .redo, model.canRedo {
                 model.redoLastChange()
             } else { return false }
+        case .selectTasks:
+            guard !(source.firstResponder is NSText) else { return false }
+            return model.selectAllInActiveTaskScope()
         case .newTask where model.settings.sections.showsTasks: model.composeNew(target, page: page)
         case .quickAdd where model.settings.sections.showsTasks:
             if page == .today && inPanel { model.focusQuickAdd += 1 }

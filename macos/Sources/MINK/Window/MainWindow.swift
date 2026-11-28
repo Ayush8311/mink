@@ -310,6 +310,7 @@ struct MainAppView: View {
             TaskComposer(request: request) { model.composer = nil }
                 .environment(model).environment(\.accentTokens, shell.accent.resolved(model.prefs))
         }
+        .onChange(of: state.page) { model.clearTaskSelection() }
         .onChange(of: WindowState.pages(model)) { _, pages in
             if !pages.contains(state.page) && state.page != .settings && state.page != .account { state.page = pages.first ?? .today }
         }

@@ -115,6 +115,24 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func listDeletionReplayRestoresTaskRelationships(deletingTasks: Bool) async throws {
+        let store = try MinkStore(path: ":memory:", seedDefaults: false, localOnly: true)
+        let list = try #require(try await store.addTaskList("Work"))
+        let id = IDs.new()
+        try await store.addTask(id: id, TaskFields(name: "Report", listId: list))
+        let initial = try await store.snapshot()
+
+        let deletion = try #require(try await store.deleteTaskListForHistory(list, deletingTasks: deletingTasks))
+        let removed = try await store.snapshot()
+        #expect(removed.lists.isEmpty)
+        #expect(removed.tasks.count == (deletingTasks ? 0 : 1))
+        try await store.replayTaskListChange(deletion, undo: true)
+        #expect(try await store.snapshot() == initial)
+        try await store.replayTaskListChange(deletion, undo: false)
+        #expect(try await store.snapshot() == removed)
+    }
+
     @Test func stampsAlwaysMoveForward() async throws {
         let d = try Device(server: FakeSupabase())
         let id = IDs.new()
@@ -203,6 +221,26 @@ import Testing
 }
 
 @Suite struct SyncTests {
+    @Test func historyRejectsAConcurrentRemoteTaskEdit() async throws {
+        let server = FakeSupabase()
+        let mac = try Device(server: server), phone = try Device(server: server)
+        try await mac.signIn("a@x.com")
+        try await phone.signIn("a@x.com")
+        let id = IDs.new()
+        try await mac.store.addTask(id: id, TaskFields(name: "Report"))
+        let history = try await mac.store.changeTasks([id], action: .priority(.high))
+        #expect(await mac.engine.sync() == .done)
+        #expect(await phone.engine.sync() == .done)
+        try await phone.store.updateTask(id, TaskFields(name: "Report", notes: "Phone notes", priority: .high))
+        #expect(await phone.engine.sync() == .done)
+        #expect(await mac.engine.sync() == .done)
+
+        await #expect(throws: MinkStore.TaskChangeError.conflict) {
+            try await mac.store.replayTaskChanges(history, undo: true)
+        }
+        #expect(try await mac.store.task(id)?.notes == "Phone notes")
+    }
+
     @Test func changesTravelBetweenDevices() async throws {
         let server = FakeSupabase()
         let mac = try Device(server: server), phone = try Device(server: server)

@@ -26,7 +26,7 @@ public actor MinkStore {
     let db: SQLiteDB
     let clock: @Sendable () -> Int64
     let today: @Sendable () -> String
-    private let localOnly: Bool
+    public nonisolated let localOnly: Bool
     private var batchingTaskChanges = false
     private var onChange: (@Sendable (StoreChange) -> Void)?
 
@@ -240,6 +240,26 @@ public actor MinkStore {
             try Self.writeHabit(db, h)
             try writeReminders(reminders, id: id, habit: true)
         }
+        try touched(.habits)
+    }
+
+    public func createHabitForHistory(_ fields: HabitFields, reminders: ReminderConfiguration?) throws -> Habit? {
+        guard let id = try addHabit(fields, reminders: reminders) else { return nil }
+        return try getHabit(id)?.domain
+    }
+
+    public func replayHabitCreation(_ habit: Habit, undo: Bool) throws {
+        guard localOnly, var row = try getHabit(habit.id),
+              row.deleted != undo, row.domain == habit else { throw TaskChangeError.conflict }
+        if undo {
+            let completed = try db.query("SELECT 1 FROM completions WHERE habitId = ? AND done = 1 LIMIT 1",
+                                         .text(habit.id)) { $0.bool(0) }.first ?? false
+            guard !completed else { throw TaskChangeError.conflict }
+        }
+        row.deleted = undo
+        row.updatedAt = stamp(row.updatedAt)
+        row.dirty = true
+        try Self.writeHabit(db, row)
         try touched(.habits)
     }
 
@@ -731,6 +751,70 @@ public actor MinkStore {
             }
             l.deleted = true; l.updatedAt = stamp(l.updatedAt); l.dirty = true
             try Self.writeList(db, l)
+        }
+        try touched(.tasks)
+    }
+
+    public struct TaskListChange: Sendable {
+        let before: TaskListEntity
+        let after: TaskListEntity
+        let affected: [TaskEntity]
+        let deletingTasks: Bool
+    }
+
+    public func createTaskListForHistory(_ name: String) throws -> (id: String, change: TaskListChange?)? {
+        guard let id = try addTaskList(name), let created = try getList(id) else { return nil }
+        guard localOnly else { return (id, nil) }
+        var deleted = created
+        deleted.deleted = true
+        return (id, TaskListChange(before: deleted, after: created, affected: [], deletingTasks: false))
+    }
+
+    public func deleteTaskListForHistory(_ id: String, deletingTasks: Bool) throws -> TaskListChange? {
+        guard let before = try getList(id), !before.deleted else { return nil }
+        let affected = localOnly ? try activeTasks().filter { $0.listId == id } : []
+        try deleteTaskList(id, deletingTasks: deletingTasks)
+        guard localOnly, let after = try getList(id) else { return nil }
+        return TaskListChange(before: before, after: after, affected: affected, deletingTasks: deletingTasks)
+    }
+
+    public func editTaskListForHistory(_ id: String, name: String? = nil, color: String? = nil) throws -> TaskListChange? {
+        guard let before = try getList(id), !before.deleted else { return nil }
+        if let name { try renameTaskList(id, name) }
+        if let color { try setTaskListColor(id, color) }
+        guard let after = try getList(id), before.domain != after.domain else { return nil }
+        return TaskListChange(before: before, after: after, affected: [], deletingTasks: false)
+    }
+
+    public func replayTaskListChange(_ change: TaskListChange, undo: Bool) throws {
+        let expected = undo ? change.after : change.before
+        var destination = undo ? change.before : change.after
+        try db.transaction {
+            guard let current = try getList(expected.id),
+                  current.deleted == expected.deleted, current.domain == expected.domain else {
+                throw TaskChangeError.conflict
+            }
+            if expected.deleted != destination.deleted {
+                guard localOnly else { throw TaskChangeError.conflict }
+                if destination.deleted {
+                    let remaining = try activeTasks().filter { $0.listId == expected.id }
+                    guard Set(remaining.map(\.id)) == Set(change.affected.map(\.id)) else { throw TaskChangeError.conflict }
+                }
+                for original in change.affected {
+                    var removed = original
+                    if change.deletingTasks { removed.deleted = true } else { removed.listId = nil }
+                    let expectedTask = undo ? removed : original
+                    var destinationTask = undo ? original : removed
+                    guard let currentTask = try getTask(original.id), currentTask.deleted == expectedTask.deleted,
+                          currentTask.domain == expectedTask.domain else { throw TaskChangeError.conflict }
+                    destinationTask.updatedAt = stamp(currentTask.updatedAt)
+                    destinationTask.dirty = true
+                    try Self.writeTask(db, destinationTask)
+                }
+            }
+            destination.updatedAt = stamp(current.updatedAt)
+            destination.dirty = true
+            try Self.writeList(db, destination)
         }
         try touched(.tasks)
     }

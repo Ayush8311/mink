@@ -66,15 +66,32 @@ struct TaskSelectionBar: View {
 
 private struct TaskSelectionKeyboard: ViewModifier {
     @Environment(AppModel.self) private var model
+    @Environment(\.calendarComposerTarget) private var target
     let scope: [String]
 
     func body(content: Content) -> some View {
         content
             .focusable()
-            .onKeyPress(keys: ["a"], phases: .down) { press in
-                guard press.modifiers == .command, !scope.isEmpty else { return .ignored }
-                model.selectTasks(scope)
-                return .handled
+            .onKeyPress(phases: .down) { press in
+                guard !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+                if let event = NSApp.currentEvent,
+                   let shortcut = Shortcut(event: event), model.prefs.binding(for: .selectTasks) == shortcut, !scope.isEmpty {
+                    model.selectTasks(scope)
+                    return .handled
+                }
+                if [KeyEquivalent.upArrow, .downArrow].contains(press.key),
+                   press.modifiers.isEmpty || press.modifiers == .shift {
+                    let selected = model.selectAdjacentTask(in: scope, forward: press.key == .downArrow, extending: press.modifiers == .shift)
+                    return selected ? .handled : .ignored
+                }
+                if press.key == .return, press.modifiers.isEmpty,
+                   let id = model.selectedTaskIDs.intersection(scope).first,
+                   model.selectedTaskIDs.intersection(scope).count == 1,
+                   let task = model.tasks.first(where: { $0.id == id }) {
+                    model.compose(target, task: task)
+                    return .handled
+                }
+                return .ignored
             }
             .onExitCommand { model.clearTaskSelection() }
     }

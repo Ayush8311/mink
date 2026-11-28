@@ -292,6 +292,14 @@ struct HabitCalendarCard: View {
 /// One scroll surface keeps the dates, habit labels and completion rows aligned.
 struct HabitGrid: View {
     @Environment(AppModel.self) private var model
+    @State private var cellDetails: CellDetails?
+
+    private struct CellDetails: Identifiable {
+        let habit: String
+        let label: String
+        let state: String
+        var id: String { habit + label }
+    }
     @Environment(\.accentTokens) private var accent
     let days: [String]
     let wide: Bool
@@ -338,6 +346,18 @@ struct HabitGrid: View {
                                         }
                                         .frame(width: dayWidth, height: rowHeight)
                                         .background(tint(day))
+                                        .contextMenu {
+                                            if !day.future && !unavailable && (scheduled || done) {
+                                                Button(done ? "Mark Incomplete" : "Mark Completed") {
+                                                    model.setCheckIn(habit.id, day: day.key, done: !done)
+                                                }
+                                            }
+                                            Button("View Occurrence Details") {
+                                                let state = done ? "Completed" : day.future ? "Future"
+                                                    : unavailable ? "Before tracking began" : scheduled ? "Incomplete" : "Not scheduled"
+                                                cellDetails = CellDetails(habit: habit.name, label: day.label, state: state)
+                                            }
+                                        }
                                     }
                                 }
                                 .overlay(alignment: .bottom) { Divider() }
@@ -422,6 +442,14 @@ struct HabitGrid: View {
         }
         .frame(height: min(maxHeight, headHeight + rowHeight * CGFloat(model.habits.count + 1)))
         .accessibilityElement(children: .contain)
+        .popover(item: $cellDetails) { detail in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(detail.habit).font(.headline)
+                Text(detail.label).foregroundStyle(.secondary)
+                Text(detail.state)
+            }
+            .padding(14)
+        }
     }
 
     private func frozenColumn(width: CGFloat, viewportHeight: CGFloat, elapsed: [String], today: String) -> some View {
