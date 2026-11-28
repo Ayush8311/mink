@@ -3,13 +3,13 @@ import Carbon.HIToolbox
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General", appearance = "Appearance", notifications = "Notifications", layout = "Layout"
-    case shortcuts = "Keyboard Shortcuts", sync = "Sync & Account", about = "About"
+    case shortcuts = "Keyboard Shortcuts", sync = "Sync & Account", about = "About", calendar = "Calendar"
     var id: Self { self }
 }
 
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case today, tasks, habits, settings, account
-    case general, appearance, notifications, layout, shortcuts, syncSettings, about
+    case general, appearance, notifications, layout, shortcuts, syncSettings, about, calendarSettings
     case newTask, newHabit, quickAdd, calendarToday, syncNow, panelMode, undo, redo, selectTasks, commandPalette
 
     var id: Self { self }
@@ -34,6 +34,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .shortcuts: .shortcuts
         case .syncSettings: .sync
         case .about: .about
+        case .calendarSettings: .calendar
         default: nil
         }
     }
@@ -85,6 +86,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .quickAdd: key = kVK_ANSI_N
         case .calendarToday: key = kVK_ANSI_T; flags |= shiftKey
         case .syncNow: key = kVK_ANSI_R
+        case .calendarSettings: key = kVK_ANSI_8; flags |= optionKey
         case .commandPalette: key = kVK_ANSI_K
         case .selectTasks: key = kVK_ANSI_A
         case .undo: key = kVK_ANSI_Z

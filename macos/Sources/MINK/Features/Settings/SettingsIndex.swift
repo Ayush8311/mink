@@ -14,6 +14,7 @@ struct SettingsSearchEntry {
             .init(category: .layout, title: "Layout", symbol: "rectangle.split.2x1", keywords: "panel size width calendar today dashboard habit summary window"),
             .init(category: .shortcuts, title: "Keyboard Shortcuts", symbol: "keyboard", keywords: "hotkeys command global keyboard shortcut capture palette"),
             .init(category: .sync, title: "Sync & Account", symbol: "person.crop.circle", keywords: "sign in sign out login cloud synchronization calendar sync"),
+            .init(category: .calendar, title: "Apple Calendar Integration", symbol: "calendar", keywords: "calendar sync event export read only permission current time"),
             .init(category: .about, title: "About", symbol: "info.circle", keywords: "build version documentation"),
         ]
     }

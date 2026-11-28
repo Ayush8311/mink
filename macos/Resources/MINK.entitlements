@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Hardened Runtime with no exceptions: MINK needs no JIT, no unsigned memory, no
-     library validation exceptions, and no Accessibility, camera, or other permissions. -->
+     library validation exceptions, or Accessibility or camera access. -->
 <plist version="1.0">
-<dict/>
+<dict>
+  <key>com.apple.security.personal-information.calendars</key><true/>
+</dict>
 </plist>

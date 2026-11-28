@@ -76,6 +76,7 @@ struct PanelTodayPage: View {
                         .frame(idealWidth: expanded && showsTasks ? 360 : nil, maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                TodayCalendarEvents(scope: .todayPanel)
             }
             .padding(.top, 16).padding(.horizontal, 12).padding(.bottom, 24)
             .animation(.smooth(duration: 0.3), value: pending.map(\.id))

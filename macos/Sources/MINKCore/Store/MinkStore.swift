@@ -181,10 +181,14 @@ public actor MinkStore {
         let timing = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM settings WHERE key GLOB 'taskTiming_*'") {
             ($0.text(0), TaskTiming.fromJSON($0.text(1)))
         })
+        let checklists = Dictionary(uniqueKeysWithValues: try db.query("SELECT key, value FROM settings WHERE key GLOB 'taskChecklist_*'") {
+            ($0.text(0), $0.text(1))
+        })
         s.tasks = try activeTasks().map {
             var task = $0.domain
             if let list = task.listId, !listIds.contains(list) { task.listId = nil }
             if !timing.isEmpty { task.timing = timing[TaskTiming.key(task.id)] ?? .init() }
+            if !checklists.isEmpty { task.subtasks = SubtaskChecklist.decode(checklists[SubtaskChecklist.key(task.id)], taskID: task.id) }
             return task
         }
         s.settings = try currentSettings()
@@ -209,6 +213,7 @@ public actor MinkStore {
     private func taskItem(_ row: TaskEntity) throws -> TaskItem {
         var item = row.domain
         item.timing = TaskTiming.fromJSON(try getSetting(TaskTiming.key(row.id))?.value)
+        item.subtasks = try checklist(row.id)
         return item
     }
 
@@ -388,6 +393,7 @@ public actor MinkStore {
                                               position: try maxPosition("tasks") + 1, deleted: false, updatedAt: stamp(nil), dirty: true))
             try writeReminders(reminders, id: id, habit: false)
             try writeTaskTiming(fields.timing, id: id)
+            try editChecklist(fields.subtasks, id: id)
             return true
         }
         if added { try touched(.tasks) }
@@ -416,7 +422,8 @@ public actor MinkStore {
             }
             let remindersChanged = try writeReminders(reminders, id: id, habit: false)
             let timingChanged = try writeTaskTiming(fields.timing, id: id)
-            return remindersChanged || timingChanged
+            let checklistChanged = try editChecklist(fields.subtasks, id: id)
+            return remindersChanged || timingChanged || checklistChanged
         }
         if changed || metadataChanged { try touched(.tasks) }
     }
@@ -486,6 +493,7 @@ public actor MinkStore {
         case priority(Priority?)
         case edit(TaskFields, reminders: ReminderConfiguration?)
         case reminders(ReminderConfiguration)
+        case completeSubtask(String, Bool)
     }
 
     public struct TaskChange: Sendable {
@@ -543,6 +551,13 @@ public actor MinkStore {
                     let clean = TaskRules.normalise(fields)
                     if let list = clean.listId, try !listExists(list) { throw TaskChangeError.listUnavailable }
                     try updateTask(original.id, fields, reminders: reminders)
+                case .completeSubtask(let id, let done):
+                    var drafts = original.subtasks.map(SubtaskDraft.init)
+                    guard let index = drafts.firstIndex(where: { $0.id == id }) else {
+                        throw SubtaskChecklist.ChecklistError.missingSubtask
+                    }
+                    drafts[index].isDone = done
+                    try editChecklist(drafts, id: original.id)
                 case .reminders(let configuration): try writeReminders(configuration, id: original.id, habit: false)
                 case .completion(let done): try setTaskCompleted(original.id, done)
                 case .list(let id): try moveTask(original.id, toList: id)
@@ -582,7 +597,14 @@ public actor MinkStore {
     public func replayTaskChanges(_ changes: [TaskChange], undo: Bool, replacementIDs: [String: String] = [:]) throws {
         func resolve(_ task: TaskItem) -> TaskItem {
             var task = task
-            task.id = replacementIDs[task.id] ?? task.id
+            if let replacement = replacementIDs[task.id] {
+                task.id = replacement
+                task.subtasks = task.subtasks.map { item in
+                    var item = item
+                    item.taskID = replacement
+                    return item
+                }
+            }
             return task
         }
         try db.transaction {
@@ -610,6 +632,9 @@ public actor MinkStore {
                 try Self.writeTask(db, row)
                 if destination.timing != (undo ? change.after.timing : change.before.timing) {
                     try writeTaskTiming(destination.timing, id: destination.id)
+                }
+                if destination.subtasks != (undo ? change.after.subtasks : change.before.subtasks) {
+                    try writeChecklist(destination.subtasks, id: destination.id)
                 }
                 if let reminders = undo ? change.remindersBefore : change.remindersAfter {
                     try writeReminders(reminders, id: destination.id, habit: false)
@@ -694,6 +719,12 @@ public actor MinkStore {
                                               priority: task.priority?.rawValue, completedAt: task.completedAt, createdAt: task.createdAt,
                                               position: task.position, deleted: false, updatedAt: stamp(nil), dirty: true))
             try writeTaskTiming(task.timing, id: id)
+            let children = task.subtasks.map { item in
+                var item = item
+                item.taskID = id
+                return item
+            }
+            try writeChecklist(children, id: id)
             if let old = try getSetting(ReminderConfiguration.key(task.id, habit: false)) {
                 try Self.writeSetting(db, SettingEntity(key: ReminderConfiguration.key(id, habit: false),
                                                         value: old.value, updatedAt: stamp(nil), dirty: true))
@@ -863,6 +894,28 @@ public actor MinkStore {
     }
 
     // MARK: Settings
+
+    private func checklist(_ id: String) throws -> [Subtask] {
+        SubtaskChecklist.decode(try getSetting(SubtaskChecklist.key(id))?.value, taskID: id)
+    }
+
+    @discardableResult
+    private func editChecklist(_ drafts: [SubtaskDraft]?, id: String) throws -> Bool {
+        guard let drafts else { return false }
+        return try writeChecklist(SubtaskChecklist.apply(drafts, to: checklist(id), taskID: id, now: clock()), id: id)
+    }
+
+    @discardableResult
+    private func writeChecklist(_ items: [Subtask], id: String) throws -> Bool {
+        let key = SubtaskChecklist.key(id)
+        let current = try getSetting(key)
+        guard SubtaskChecklist.decode(current?.value, taskID: id) != items else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let value = String(decoding: try encoder.encode(items), as: UTF8.self)
+        try Self.writeSetting(db, SettingEntity(key: key, value: value, updatedAt: stamp(current?.updatedAt), dirty: true))
+        return true
+    }
 
     @discardableResult
     private func writeTaskTiming(_ timing: TaskTiming?, id: String) throws -> Bool {

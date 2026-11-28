@@ -3,11 +3,20 @@ import Foundation
 /// Task calendar views, derived only from tasks' due dates and times (no separate
 /// calendar storage). Pure functions, so the calendar and its figures are testable.
 public enum TaskCalendar {
-    /// The 6 Monday-first weeks shown for a month (42 day keys, leading/trailing days included).
-    public static func monthGrid(_ key: String) -> [String] {
-        let first = Dates.monthStart(key)
-        let start = Dates.addDays(first, -((Dates.weekday(first) + 6) % 7))
+    /// Six full weeks, including leading and trailing days.
+    public static func monthGrid(_ key: String, startsSunday: Bool = false) -> [String] {
+        let start = weekStart(Dates.monthStart(key), startsSunday: startsSunday)
         return (0..<42).map { Dates.addDays(start, $0) }
+    }
+
+    public static func weekDays(_ key: String, startsSunday: Bool = false) -> [String] {
+        let start = weekStart(key, startsSunday: startsSunday)
+        return (0..<7).map { Dates.addDays(start, $0) }
+    }
+
+    private static func weekStart(_ key: String, startsSunday: Bool) -> String {
+        let offset = startsSunday ? Dates.weekday(key) : (Dates.weekday(key) + 6) % 7
+        return Dates.addDays(key, -offset)
     }
 
     /// Tasks due on a day: timed ones by time, then untimed, each keeping the user's order.
@@ -60,7 +69,8 @@ public enum TaskCalendar {
 
     /// "HH:MM" for a minute of the day, snapped to `step` minutes and kept within the day.
     public static func time(minutes: Int, step: Int = 15) -> String {
-        let snapped = min(max(0, (minutes / step) * step), 23 * 60 + 45)
+        let step = min(1440, max(1, step))
+        let snapped = min(max(0, minutes), 1439) / step * step
         return String(format: "%02d:%02d", snapped / 60, snapped % 60)
     }
 }

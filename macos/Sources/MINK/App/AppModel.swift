@@ -19,6 +19,8 @@ final class AppModel {
     private(set) var loaded = false
 
     let notifications = NotificationScheduler()
+    let appleCalendar: AppleCalendar
+    var calendarExportRequest: CalendarExportRequest?
     private var reminderConfigurations: [String: ReminderConfiguration] = [:]
     private var reminderRefresh: Task<Void, Never>?
 
@@ -75,6 +77,14 @@ final class AppModel {
     private(set) var auth: AuthState = .signedOut
     private var snapshotOwner: String?
     private(set) var signingOut = false
+    var calendarAccountScope: String? {
+        guard searchHasCurrentAccountData else { return nil }
+        return (snapshotOwner ?? "local") + ":"
+    }
+    var linkedCalendarEvents: Set<String> {
+        guard let scope = calendarAccountScope else { return [] }
+        return Set(appleCalendar.links.compactMap { $0.key.hasPrefix(scope) ? $0.value : nil })
+    }
     var searchHasCurrentAccountData: Bool {
         guard loaded, !signingOut else { return false }
         switch auth {
@@ -181,8 +191,8 @@ final class AppModel {
     /// The Add/Edit Task popup currently shown (⌘T, calendar, Add buttons).
     var composer: ComposerRequest?
 
-    func compose(_ target: ComposerRequest.Target, task: TaskItem? = nil, date: String? = nil, time: String? = nil, listId: String? = nil) {
-        composer = ComposerRequest(task: task, date: date, time: time, listId: listId, target: target)
+    func compose(_ target: ComposerRequest.Target, task: TaskItem? = nil, date: String? = nil, time: String? = nil, listId: String? = nil, focusSubtasks: Bool = false) {
+        composer = ComposerRequest(task: task, date: date, time: time, listId: listId, target: target, focusSubtasks: focusSubtasks)
     }
 
     func duplicateTask(_ task: TaskItem, target: ComposerRequest.Target) {
@@ -238,6 +248,7 @@ final class AppModel {
 
     init(prefs: Preferences) {
         self.prefs = prefs
+        appleCalendar = AppleCalendar(prefs: prefs)
         page = prefs.lastPage
         alivePages = [prefs.lastPage]
         let offline = Config.isPreview || Config.isDevelopment
@@ -303,6 +314,7 @@ final class AppModel {
             requestSync(after: 0)
         }
         observeSystem()
+        appleCalendar.start()
     }
 
     private func observeSystem() {
@@ -500,6 +512,11 @@ final class AppModel {
         changeTasks([id], action: .completion(done), title: done ? "Completed task" : "Reopened task", symbol: "checkmark.circle")
     }
 
+    func setSubtaskDone(_ subtask: Subtask, _ done: Bool) {
+        changeTasks([subtask.taskID], action: .completeSubtask(subtask.id, done),
+                    title: done ? "Completed subtask" : "Reopened subtask", symbol: "checkmark.circle")
+    }
+
     func postpone(_ id: String, to day: String) { moveTaskSchedule(id, to: .day(day)) }
 
     func moveTaskSchedule(_ id: String, to destination: MinkStore.TaskScheduleDestination) {
@@ -610,6 +627,7 @@ final class AppModel {
 
     private func clearTaskHistory() {
         bulkTaskRequest = nil
+        calendarExportRequest = nil
         habitDetailRequest = nil
         clearTaskSelection()
         taskHistoryGeneration += 1
@@ -675,7 +693,14 @@ final class AppModel {
             } else {
                 let current = items.map { item -> TaskItem in
                     var item = item
-                    item.id = self.taskReplacementIDs[item.id] ?? item.id
+                    if let replacement = self.taskReplacementIDs[item.id] {
+                        item.id = replacement
+                        item.subtasks = item.subtasks.map { child in
+                            var child = child
+                            child.taskID = replacement
+                            return child
+                        }
+                    }
                     return item
                 }
                 items = try await store.deleteTasks(Set(current.map(\.id)), expected: current)

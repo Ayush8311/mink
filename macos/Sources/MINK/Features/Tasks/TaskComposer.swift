@@ -12,6 +12,7 @@ struct ComposerRequest: Identifiable, Equatable {
     var target: Target
     var initialName = ""
     var duplicate: TaskItem?
+    var focusSubtasks = false
 }
 
 /// The Add Task popup, adapted from Android's `TaskFormSheet`: name, priority chips (tap
@@ -44,6 +45,8 @@ struct TaskComposer: View {
     @State private var duration = ""
     @State private var showDetails = true
     @State private var saving = false
+    @State private var subtasks: [SubtaskDraft] = []
+    @State private var showSubtasks = false
     @State private var interpretAsBlock = false
     @FocusState private var focus: Field?
     enum Field { case name, notes }
@@ -123,6 +126,7 @@ struct TaskComposer: View {
                         }
                     }
                     section("Due", optional: true) { dueControls }
+                    SubtaskEditor(items: $subtasks, expanded: $showSubtasks)
                     DisclosureGroup("Timing, Reminders and Notes", isExpanded: $showDetails) {
                         VStack(alignment: .leading, spacing: 14) {
                             timingControls
@@ -324,12 +328,16 @@ struct TaskComposer: View {
         guard !loaded else { return }
         loaded = true
         showDetails = request.target != .capture
+        showSubtasks = request.focusSubtasks
         reminders = model.reminders(for: editing?.id, habit: false)
         if let t = editing ?? request.duplicate {
             if request.duplicate != nil { reminders = model.reminders(for: t.id, habit: false) }
             name = t.name; notes = t.notes; priority = t.priority; listId = t.listId; date = t.dueDate; time = t.dueTime
             effort = t.timing.effortMinutes.map(String.init) ?? ""
             duration = t.timing.scheduledMinutes.map(String.init) ?? ""
+            subtasks = t.subtasks.map { item in
+                request.duplicate != nil ? SubtaskDraft(title: item.title) : SubtaskDraft(item)
+            }
         } else {
             parseInput = model.prefs.parseTaskInput
             name = request.initialName
@@ -367,6 +375,12 @@ struct TaskComposer: View {
         }
         var fields = TaskFields(name: taskTitle, notes: notes, dueDate: taskDate, dueTime: taskTime, priority: taskPriority, listId: taskListID)
         fields.timing = .init(scheduledMinutes: duration, effortMinutes: effort)
+        guard subtasks.allSatisfy({ TaskRules.validateTaskName($0.title) == nil }) else {
+            error = "Give each subtask a name, or remove the empty entry."
+            showSubtasks = true
+            return
+        }
+        fields.subtasks = subtasks
         if taskReminders.enabled { model.requestNotificationPermission() }
         if let t = editing {
             model.updateTask(t.id, fields, reminders: taskReminders)

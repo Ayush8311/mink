@@ -113,6 +113,11 @@ struct CommandPalette: View {
         }
         .onAppear { searching = true }
         .onChange(of: state.query) { state.selected = 0 }
+        .task(id: model.today) {
+            let upper = Dates.addDays(model.today, 60)
+            model.appleCalendar.request(CalendarOccurrence.range(model.today, through: upper), scope: .palette)
+        }
+        .onDisappear { model.appleCalendar.request(nil, scope: .palette) }
         .onChange(of: ordered.map(\.id), initial: true) {
             state.count = ordered.count
             state.move(0)
@@ -265,6 +270,13 @@ struct CommandPalette: View {
                     model.setCheckIn(habit.id, day: model.today, done: !done)
                 })
             }
+        }
+        for event in model.appleCalendar.events(.palette) {
+            values.append(.init(id: "event." + event.id, title: event.title, group: "Apple Calendar", symbol: "calendar",
+                                detail: event.source + " · " + event.start.formatted(date: .abbreviated, time: .shortened),
+                                keywords: "event " + event.source, disposition: .navigate) {
+                model.appleCalendar.open(event)
+            })
         }
         return values
     }

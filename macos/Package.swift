@@ -17,7 +17,7 @@ let package = Package(
         .executableTarget(
             name: "MINK",
             dependencies: ["MINKCore"],
-            linkerSettings: [.linkedFramework("Carbon")]
+            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("EventKit")]
         ),
         // Real-server sync check for a dedicated test account (scripts/sync-check.sh).
         .executableTarget(name: "mink-sync-check", dependencies: ["MINKCore"]),

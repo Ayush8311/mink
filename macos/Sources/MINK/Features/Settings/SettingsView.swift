@@ -198,14 +198,11 @@ struct SettingsView: View {
                         note("New reminders use the scheduled time. Reminder preferences sync with your account. macOS notification permission applies to this Mac.")
                     }
 
+                case .calendar:
+                    group("Calendar") { CalendarSettings(panel: panel) }
                 case .layout:
                     group("Layout") {
                         @Bindable var local = prefs
-                        if !panel {
-                            SettingToggle("Show task calendar", isOn: Binding(get: { prefs.calendarVisible }, set: {
-                                shell.setCalendarVisible($0, target: .window)
-                            }))
-                        }
                         SettingToggle("Today summary", isOn: $local.todaySummary)
                         SettingToggle("Habits summary", isOn: $local.habitSummary)
                         SettingToggle("Tasks & Calendar summary", isOn: $local.taskSummary)

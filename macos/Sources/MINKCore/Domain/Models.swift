@@ -42,6 +42,7 @@ public struct TaskItem: Identifiable, Hashable, Sendable {
     public var createdAt: Int64
     public var position: Double
     public var timing: TaskTiming = .init()
+    public var subtasks: [Subtask] = []
 
     public var isDone: Bool { completedAt != nil }
 
@@ -82,6 +83,7 @@ public struct HabitFields: Sendable, Equatable {
 /// Editable task fields, as the task form submits them.
 public struct TaskFields: Sendable, Equatable {
     public var timing: TaskTiming? = nil
+    public var subtasks: [SubtaskDraft]? = nil
     public var name: String
     public var notes: String
     public var dueDate: String?

@@ -116,6 +116,27 @@ final class Preferences {
     var followsSystemAccent: Bool { didSet { d.set(followsSystemAccent, forKey: "systemAccent") } }
     var accentHex: String { didSet { d.set(accentHex, forKey: "accentHex") } }
 
+    var appleCalendarEnabled: Bool { didSet { d.set(appleCalendarEnabled, forKey: "appleCalendarEnabled") } }
+    var hiddenCalendarIDs: Set<String> { didSet { d.set(Array(hiddenCalendarIDs), forKey: "hiddenCalendarIDs") } }
+    var defaultExportCalendarID: String { didSet { d.set(defaultExportCalendarID, forKey: "defaultExportCalendarID") } }
+    var linkExportsByDefault: Bool { didSet { d.set(linkExportsByDefault, forKey: "linkExportsByDefault") } }
+    var calendarStartsSunday: Bool { didSet { d.set(calendarStartsSunday, forKey: "calendarStartsSunday") } }
+    var calendarClock: CalendarClock { didSet { d.set(calendarClock.rawValue, forKey: "calendarClock") } }
+    var calendarSnapMinutes: Int { didSet { d.set(calendarSnapMinutes, forKey: "calendarSnapMinutes") } }
+
+    func formatCalendarTime(_ time: String) -> String {
+        switch calendarClock {
+        case .system: return TaskRules.formatTime(time)
+        case .twentyFour: return time
+        case .twelve:
+            let minutes = TaskCalendar.minutes(time)
+            let hour = (minutes / 60 + 11) % 12 + 1
+            return String(format: "%d:%02d %@", hour, minutes % 60, minutes < 720 ? "AM" : "PM")
+        }
+    }
+
+    var showCurrentTime: Bool { didSet { d.set(showCurrentTime, forKey: "showCalendarCurrentTime") } }
+
     var calendarVisible: Bool { didSet { d.set(calendarVisible, forKey: "calendarVisible") } }
     var todaySummary: Bool { didSet { d.set(todaySummary, forKey: "todaySummary") } }
     var habitSummary: Bool { didSet { d.set(habitSummary, forKey: "habitSummary") } }
@@ -129,6 +150,15 @@ final class Preferences {
         glassIntensity = min(1, max(0, d.object(forKey: "glassIntensity") as? Double ?? 0.4))
         followsSystemAccent = d.object(forKey: "systemAccent") as? Bool ?? true
         accentHex = d.string(forKey: "accentHex") ?? "#4a9466"
+        appleCalendarEnabled = d.bool(forKey: "appleCalendarEnabled")
+        hiddenCalendarIDs = Set(d.stringArray(forKey: "hiddenCalendarIDs") ?? [])
+        defaultExportCalendarID = d.string(forKey: "defaultExportCalendarID") ?? ""
+        linkExportsByDefault = d.bool(forKey: "linkExportsByDefault")
+        calendarStartsSunday = d.bool(forKey: "calendarStartsSunday")
+        calendarClock = CalendarClock(rawValue: d.string(forKey: "calendarClock") ?? "") ?? .system
+        let snap = d.integer(forKey: "calendarSnapMinutes")
+        calendarSnapMinutes = [5, 10, 15, 30, 60].contains(snap) ? snap : 15
+        showCurrentTime = d.object(forKey: "showCalendarCurrentTime") as? Bool ?? true
         calendarVisible = d.object(forKey: "calendarVisible") as? Bool ?? false
         todaySummary = d.object(forKey: "todaySummary") as? Bool ?? true
         habitSummary = d.object(forKey: "habitSummary") as? Bool ?? true
@@ -146,6 +176,11 @@ final class Preferences {
             d.set((calendarVisible ? PanelMode.expanded : .compact).rawValue, forKey: "panelMode.tasks")
         }
     }
+}
+
+enum CalendarClock: String, CaseIterable, Identifiable {
+    case system = "System", twelve = "12-hour", twentyFour = "24-hour"
+    var id: Self { self }
 }
 
 /// The Supabase session in the login Keychain (never in UserDefaults or logs).

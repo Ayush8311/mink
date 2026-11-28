@@ -83,6 +83,7 @@ struct WindowTodayPage: View {
                     }
                 }
                 .animation(.smooth(duration: 0.3), value: pending.map(\.id))
+                TodayCalendarEvents(scope: .todayWindow)
             }
         }
         .sheet(item: $form) { HabitFormSheet(target: $0, monthKey: model.today) { form = nil }.environment(model) }

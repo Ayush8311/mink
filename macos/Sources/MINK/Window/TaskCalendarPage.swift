@@ -45,11 +45,18 @@ struct WindowCalendarPage: View {
     private var mode: CalMode { CalMode(rawValue: modeRaw) ?? .month }
     private var selected: String { model.calendarDay ?? model.today }
     private var selection: Binding<String> { Binding(get: { selected }, set: { day in go(day) }) }
+    private var eventScope: AppleCalendar.Scope { target == .panel ? .taskPanel : .taskWindow }
+    private var calendarRange: DateInterval? {
+        let days = mode == .month ? TaskCalendar.monthGrid(selected, startsSunday: model.prefs.calendarStartsSunday) : visibleRange
+        guard let first = days.first, let last = days.last else { return nil }
+        return CalendarOccurrence.range(first, through: last)
+    }
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.24) }
 
     var body: some View {
         GeometryReader { geometry in
             let showCalendar = model.calendarVisible(in: target) && geometry.size.width >= Self.minimumWidth
+            let events = model.appleCalendar.events(eventScope)
             let summary = TaskCalendar.summary(model.tasks, range: visibleRange, today: model.today, nowClock: model.nowClock)
             VStack(alignment: .leading, spacing: 12) {
                 if target == .window {
@@ -81,13 +88,13 @@ struct WindowCalendarPage: View {
                                     header
                                     switch mode {
                                     case .month:
-                                        MonthTaskGrid(month: Dates.monthStart(selected), selected: selection) { _ in modeRaw = CalMode.day.rawValue }
+                                        MonthTaskGrid(month: Dates.monthStart(selected), selected: selection, events: events) { _ in modeRaw = CalMode.day.rawValue }
                                     case .week:
-                                        TimelineView(days: Dates.weekDays(selected), selected: selection, onOpenDay: { _ in modeRaw = CalMode.day.rawValue })
+                                        TimelineView(days: TaskCalendar.weekDays(selected, startsSunday: model.prefs.calendarStartsSunday), selected: selection, events: events, onOpenDay: { _ in modeRaw = CalMode.day.rawValue })
                                     case .day:
-                                        TimelineView(days: [selected], selected: selection)
+                                        TimelineView(days: [selected], selected: selection, events: events)
                                     }
-                                    DayPanel(day: selected, upcoming: summary.upcoming, onSelect: { day in go(day) })
+                                    DayPanel(day: selected, upcoming: summary.upcoming, events: events, onSelect: { day in go(day) })
                                 }
                             }
                             .frame(width: max(Self.calendarWidth, columns.size.width * 0.62))
@@ -100,6 +107,10 @@ struct WindowCalendarPage: View {
             .padding(16)
             .animation(motion, value: showCalendar)
             .animation(motion, value: model.prefs.taskSummary)
+            .task(id: showCalendar && active ? calendarRange : nil) {
+                model.appleCalendar.request(showCalendar && active ? calendarRange : nil, scope: eventScope)
+            }
+            .onDisappear { model.appleCalendar.request(nil, scope: eventScope) }
             .onChange(of: geometry.size.width, initial: true) { old, new in
                 if target == .window && active && (new == old || old >= Self.minimumWidth) && new < Self.minimumWidth {
                     model.prefs.calendarVisible = false
@@ -128,7 +139,7 @@ struct WindowCalendarPage: View {
     private var title: String {
         switch mode {
         case .month: Dates.formatMonthName(selected)
-        case .week: Dates.formatWeekRange(Dates.weekStart(selected))
+        case .week: Dates.formatWeekRange(visibleRange.first ?? selected)
         case .day: Dates.formatFullDate(selected).components(separatedBy: ", ").last ?? selected
         }
     }
@@ -136,7 +147,7 @@ struct WindowCalendarPage: View {
     private var visibleRange: [String] {
         switch mode {
         case .month: Dates.monthDays(selected)
-        case .week: Dates.weekDays(selected)
+        case .week: TaskCalendar.weekDays(selected, startsSunday: model.prefs.calendarStartsSunday)
         case .day: [selected]
         }
     }
@@ -235,7 +246,7 @@ struct TaskChip: View {
                 RoundedRectangle(cornerRadius: 1.5).fill(bar).frame(width: 3, height: compact ? 13 : 16)
                 if task.isDone { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(W.text3) }
                 if showTime, let t = task.dueTime {
-                    Text(TaskRules.formatTime(t)).font(.system(size: compact ? 10 : 11, weight: .medium)).monospacedDigit()
+                    Text(model.prefs.formatCalendarTime(t)).font(.system(size: compact ? 10 : 11, weight: .medium)).monospacedDigit()
                         .foregroundStyle(overdue ? W.danger : W.text2)
                         .lineLimit(1).fixedSize()
                 }
@@ -248,6 +259,7 @@ struct TaskChip: View {
                 Text(task.name).font(.system(size: compact ? 11 : 12, weight: .medium)).lineLimit(1)
                     .strikethrough(task.isDone).foregroundStyle(task.isDone ? W.text3 : (overdue ? W.danger : W.text))
                 Spacer(minLength: 0)
+                if !compact { SubtaskProgressLabel(subtasks: task.subtasks) }
             }
             .padding(.vertical, compact ? 2 : 5).padding(.trailing, 4)
             .fixedSize(horizontal: false, vertical: true)
@@ -289,7 +301,7 @@ struct TaskChip: View {
 extension TaskChip {
     func tooltip(_ overdue: Bool) -> String {
         var text = task.name
-        if let t = task.dueTime { text += " · " + TaskRules.formatTime(t) }
+        if let t = task.dueTime { text += " · " + model.prefs.formatCalendarTime(t) }
         text += " · " + (list?.displayName ?? "General")
         if overdue { text += " (overdue)" }
         return text
@@ -304,6 +316,8 @@ struct TaskCalendarMenu: View {
     var body: some View {
         Button("Edit…") { model.compose(composerTarget, task: task) }
         Button("Duplicate…") { model.duplicateTask(task, target: composerTarget) }
+        TaskChecklistActions(task: task)
+        AppleCalendarTaskAction(task: task)
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         Menu("Move to") {
             let base = task.dueDate ?? model.today
@@ -346,34 +360,37 @@ struct MonthTaskGrid: View {
     @Environment(\.accentTokens) private var accent
     let month: String
     @Binding var selected: String
+    let events: [CalendarOccurrence]
     let onOpenDay: (String) -> Void
     @State private var target: String?
 
     var body: some View {
-        let days = TaskCalendar.monthGrid(month)
+        let days = TaskCalendar.monthGrid(month, startsSunday: model.prefs.calendarStartsSunday)
+        let external = CalendarOccurrence.index(events, by: days)
         let byDay = TaskCalendar.byDay(model.tasks, days: days)
-        let scope = days.flatMap { (byDay[$0] ?? []).prefix(3).map(\.id) }
+        let scope = days.flatMap { (byDay[$0] ?? []).prefix(external[$0]?.isEmpty == false ? 2 : 3).map(\.id) }
         return VStack(alignment: .leading, spacing: 0) {
             TaskSelectionBar(scope: scope)
             HStack(spacing: 0) {
-                ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { d in
+                ForEach(days.prefix(7).map(Dates.formatWeekdayShort), id: \.self) { d in
                     Text(d).font(.system(size: 11, weight: .semibold)).foregroundStyle(W.text3).frame(maxWidth: .infinity)
                 }
             }
             .padding(.bottom, 6)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
-                ForEach(days, id: \.self) { day in cell(day, tasks: byDay[day] ?? [], scope: scope) }
+                ForEach(days, id: \.self) { day in cell(day, tasks: byDay[day] ?? [], events: external[day] ?? [], scope: scope) }
             }
             .overlay(Rectangle().strokeBorder(W.border))
         }
         .taskSelectionKeyboard(scope: scope)
     }
 
-    private func cell(_ day: String, tasks: [TaskItem], scope: [String]) -> some View {
+    private func cell(_ day: String, tasks: [TaskItem], events: [CalendarOccurrence], scope: [String]) -> some View {
         let inMonth = Dates.sameMonth(day, month)
         let isToday = day == model.today
         let isSel = day == selected
-        let shown = tasks.prefix(3)
+        let shown = tasks.prefix(events.isEmpty ? 3 : 2)
+        let hidden = tasks.count - shown.count + max(0, events.count - 1)
         return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text("\(Dates.dayOfMonth(day))")
@@ -385,8 +402,9 @@ struct MonthTaskGrid: View {
             }
             // Names only in month cells (times are in the tooltip, day panel and Week/Day).
             ForEach(Array(shown)) { t in TaskChip(task: t, showTime: false, selectionScope: scope) }
-            if tasks.count > 3 {
-                Text("+\(tasks.count - 3) more").font(.system(size: 10, weight: .medium)).foregroundStyle(W.text2).padding(.leading, 4)
+            if let event = events.first { CalendarEventChip(event: event, compact: true) }
+            if hidden > 0 {
+                Text("+\(hidden) more").font(.system(size: 10, weight: .medium)).foregroundStyle(W.text2).padding(.leading, 4)
             }
             Spacer(minLength: 0)
         }
@@ -428,6 +446,7 @@ struct TimelineView: View {
     @Environment(\.accentTokens) private var accent
     let days: [String]
     @Binding var selected: String
+    let events: [CalendarOccurrence]
     var onOpenDay: (String) -> Void = { _ in }
     @State private var target: String?
     @State private var timeTarget: TimelineDropTarget?
@@ -440,6 +459,7 @@ struct TimelineView: View {
     var body: some View {
         let byDay = TaskCalendar.byDay(model.tasks, days: days)
         let single = days.count == 1
+        let external = CalendarOccurrence.index(events, by: days)
         let scope = days.flatMap { day in
             let tasks = byDay[day] ?? []
             let untimed = tasks.filter { $0.dueTime == nil }
@@ -486,7 +506,11 @@ struct TimelineView: View {
                         if single && showAllDay && untimed.count > 8 {
                             Button("Show fewer") { showAllDay = false }.buttonStyle(.borderless)
                         }
-                        if untimed.isEmpty { Color.clear.frame(height: 18) }
+                        let allDay = (external[day] ?? []).filter(\.allDay)
+                        ForEach(allDay.prefix(single ? allDay.count : 3)) { event in
+                            CalendarEventChip(event: event, compact: !single)
+                        }
+                        if untimed.isEmpty && allDay.isEmpty { Color.clear.frame(height: 18) }
                     }
                     .padding(3)
                     .frame(maxWidth: .infinity, alignment: .top)
@@ -517,7 +541,7 @@ struct TimelineView: View {
                         VStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { h in
                                 HStack(spacing: 0) {
-                                    Text(h == 0 ? "" : TaskRules.formatTime(String(format: "%02d:00", h)).replacingOccurrences(of: ":00", with: ""))
+                                    Text(h == 0 ? "" : model.prefs.formatCalendarTime(String(format: "%02d:00", h)).replacingOccurrences(of: ":00", with: ""))
                                         .font(.system(size: 10)).foregroundStyle(W.text3)
                                         .frame(width: Self.gutter - 6, alignment: .trailing).padding(.trailing, 6)
                                         .offset(y: -6)
@@ -534,7 +558,7 @@ struct TimelineView: View {
                         .background(DragScrollProbe(driver: dragScroll))
                         HStack(spacing: 0) {
                             Color.clear.frame(width: Self.gutter, height: Self.hour * 24)
-                            ForEach(days, id: \.self) { day in column(day, tasks: (byDay[day] ?? []).filter { $0.dueTime != nil }, wide: single, scope: scope) }
+                            ForEach(days, id: \.self) { day in column(day, tasks: (byDay[day] ?? []).filter { $0.dueTime != nil }, events: (external[day] ?? []).filter { !$0.allDay }, wide: single, scope: scope) }
                         }
                     }
                 }
@@ -550,15 +574,17 @@ struct TimelineView: View {
         .taskSelectionKeyboard(scope: scope)
     }
 
-    private func column(_ day: String, tasks: [TaskItem], wide: Bool, scope: [String]) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func column(_ day: String, tasks: [TaskItem], events: [CalendarOccurrence], wide: Bool, scope: [String]) -> some View {
+        let content = timelineItems(day, tasks: tasks, events: events, wide: wide)
+        let slots = content.map(\.slot)
+        let items = Dictionary(uniqueKeysWithValues: content.map { ($0.slot.id, $0) })
+        return ZStack(alignment: .topLeading) {
             Rectangle().fill(timeTarget?.day == day ? accent.soft.opacity(0.35) : (day == model.today ? accent.tint : .clear))
-            if day == model.today {
-                Rectangle().fill(W.danger).frame(height: 1.5)
-                    .offset(y: CGFloat(TaskCalendar.minutes(model.nowClock)) / 60 * Self.hour)
+            if model.prefs.showCurrentTime && day == model.today {
+                CurrentTimeMarker(day: day, hourHeight: Self.hour).zIndex(2)
             }
             if let proposal = timeTarget, proposal.day == day {
-                Text(TaskRules.formatTime(proposal.time))
+                Text(model.prefs.formatCalendarTime(proposal.time))
                     .font(.caption2.weight(.semibold)).monospacedDigit().lineLimit(1)
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -569,12 +595,20 @@ struct TimelineView: View {
                     .zIndex(1)
             }
             GeometryReader { geometry in
-                ForEach(placements(tasks, wide: wide)) { placement in
-                    let laneWidth = geometry.size.width / CGFloat(placement.laneCount)
-                    TaskChip(task: placement.task, showTime: wide, compact: !wide, selectionScope: scope)
+                ForEach(CalendarLaneLayout.positions(slots), id: \.id) { placement in
+                    if let item = items[placement.id] {
+                        let laneWidth = geometry.size.width / CGFloat(placement.laneCount)
+                        Group {
+                            if let task = item.task {
+                                TaskChip(task: task, showTime: wide, compact: !wide, selectionScope: scope)
+                            } else if let event = item.event {
+                                CalendarEventChip(event: event, compact: !wide,
+                                                  height: CGFloat(item.slot.end - item.slot.start) / 60 * Self.hour)
+                            }
+                        }
                         .frame(width: max(1, laneWidth - 2), alignment: .top)
-                        .offset(x: laneWidth * CGFloat(placement.lane) + 1,
-                                y: CGFloat(placement.minute) / 60 * Self.hour)
+                        .offset(x: laneWidth * CGFloat(placement.lane) + 1, y: CGFloat(item.slot.start) / 60 * Self.hour)
+                    }
                 }
             }
 
@@ -584,14 +618,14 @@ struct TimelineView: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2, coordinateSpace: .local) { p in
             selected = day
-            model.compose(composerTarget, date: day, time: TaskCalendar.time(minutes: Int(p.y / Self.hour * 60), step: 15), listId: nil)
+            model.compose(composerTarget, date: day, time: TaskCalendar.time(minutes: Int(p.y / Self.hour * 60), step: model.prefs.calendarSnapMinutes), listId: nil)
         }
         .onTapGesture { selected = day }
         .contextMenu {
             Button("New Task on This Date…") { selected = day; model.compose(composerTarget, date: day) }
             if days.count > 1 { Button("Open Day View") { selected = day; onOpenDay(day) } }
         }
-        .onDrop(of: [TaskDrag.type], delegate: TimelineDropDelegate(day: day, hourHeight: Self.hour,
+        .onDrop(of: [TaskDrag.type], delegate: TimelineDropDelegate(day: day, hourHeight: Self.hour, snapMinutes: model.prefs.calendarSnapMinutes,
                                                                    proposal: $timeTarget,
                                                                    dragScroll: dragScroll) { drag, time in
             let ids = TaskDrag.taskIDs([drag])
@@ -606,40 +640,27 @@ struct TimelineView: View {
         .accessibilityLabel("\(Dates.formatFullDate(day)) schedule")
     }
 
-    private struct Placement: Identifiable {
-        let task: TaskItem
-        let minute: Int
-        let lane: Int
-        var laneCount = 1
-        var id: String { task.id }
+    private struct TimelineItem {
+        var task: TaskItem? = nil
+        var event: CalendarOccurrence? = nil
+        let slot: CalendarLaneLayout.Slot
     }
 
-    /// Use the rendered chip height for overlap detection. Tasks represent a due
-    /// instant, so these lanes have no effect on their persisted schedule.
-    private func placements(_ tasks: [TaskItem], wide: Bool) -> [Placement] {
-        let chipMinutes = wide ? 36 : 26
-        let timed = tasks.compactMap { task in task.dueTime.map { (task, TaskCalendar.minutes($0)) } }
-            .sorted { ($0.1, $0.0.position, $0.0.id) < ($1.1, $1.0.position, $1.0.id) }
-        var groupStart = 0
-        var laneEnds: [Int] = []
-        var result: [Placement] = []
-
-        func finishGroup() {
-            for index in groupStart..<result.count { result[index].laneCount = laneEnds.count }
+    private func timelineItems(_ day: String, tasks: [TaskItem], events: [CalendarOccurrence], wide: Bool) -> [TimelineItem] {
+        let minimumMinutes = wide ? 36 : 26
+        var result = tasks.compactMap { task -> TimelineItem? in
+            guard let due = task.dueTime else { return nil }
+            let minute = TaskCalendar.minutes(due)
+            return TimelineItem(task: task, slot: .init(id: "task." + task.id, start: minute, end: minute + minimumMinutes))
         }
-
-        for (task, minute) in timed {
-            if !laneEnds.isEmpty && laneEnds.allSatisfy({ $0 <= minute }) {
-                finishGroup()
-                groupStart = result.count
-                laneEnds.removeAll(keepingCapacity: true)
+        if let range = CalendarOccurrence.range(day, through: day) {
+            result += events.map { event in
+                let start = event.start <= range.start ? 0 : TaskCalendar.minutes(TaskRules.clock(event.start))
+                let end = event.end >= range.end ? 1440 : TaskCalendar.minutes(TaskRules.clock(event.end))
+                let visibleEnd = min(1440, max(start + minimumMinutes, end))
+                return TimelineItem(event: event, slot: .init(id: "event." + event.id, start: start, end: visibleEnd))
             }
-            let lane = laneEnds.firstIndex { $0 <= minute } ?? laneEnds.count
-            if lane == laneEnds.count { laneEnds.append(minute + chipMinutes) }
-            else { laneEnds[lane] = minute + chipMinutes }
-            result.append(Placement(task: task, minute: minute, lane: lane))
         }
-        finishGroup()
         return result
     }
 
@@ -658,12 +679,13 @@ private struct TimelineDropTarget: Equatable {
 private struct TimelineDropDelegate: DropDelegate {
     let day: String
     let hourHeight: CGFloat
+    let snapMinutes: Int
     @Binding var proposal: TimelineDropTarget?
     let dragScroll: DragAutoscroll
     let move: @MainActor @Sendable (TaskDrag, String) -> Void
 
     private func time(at point: CGPoint) -> String {
-        TaskCalendar.time(minutes: Int(point.y / hourHeight * 60))
+        TaskCalendar.time(minutes: Int(point.y / hourHeight * 60), step: snapMinutes)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -674,9 +696,10 @@ private struct TimelineDropDelegate: DropDelegate {
             let proposal = $proposal
             let day = day
             let hourHeight = hourHeight
+            let snapMinutes = snapMinutes
             dragScroll.didScroll = { delta in
                 y += delta
-                let time = TaskCalendar.time(minutes: Int(y / hourHeight * 60))
+                let time = TaskCalendar.time(minutes: Int(y / hourHeight * 60), step: snapMinutes)
                 proposal.wrappedValue = TimelineDropTarget(day: day, time: time)
             }
             dragScroll.enter(day)
@@ -710,10 +733,12 @@ struct DayPanel: View {
     @Environment(AppModel.self) private var model
     let day: String
     let upcoming: [TaskItem]
+    let events: [CalendarOccurrence]
     let onSelect: (String) -> Void
 
     var body: some View {
         let tasks = TaskCalendar.tasks(on: day, in: model.tasks)
+        let external = events.filter { $0.intersects(day: day) }
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
@@ -726,11 +751,14 @@ struct DayPanel: View {
                         .buttonStyle(PillStyle(kind: .tertiary, small: true))
                         .help("New task on this day")
                 }
-                if tasks.isEmpty {
+                if tasks.isEmpty && external.isEmpty {
                     Text("No tasks. Double-click a day, or drag a task here from the calendar.").font(.system(size: 12)).foregroundStyle(W.text3)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(spacing: 4) { ForEach(tasks) { t in DayTaskRow(task: t) } }
+                    VStack(spacing: 4) {
+                        ForEach(tasks) { t in DayTaskRow(task: t) }
+                        ForEach(external) { event in CalendarEventChip(event: event) }
+                    }
                 }
             }
             .padding(16).webCard()
@@ -772,7 +800,7 @@ struct DayTaskRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(task.name).font(.system(size: 13)).strikethrough(task.isDone).foregroundStyle(task.isDone ? W.text3 : W.text).lineLimit(2)
                 HStack(spacing: 6) {
-                    if let t = task.dueTime { Text(TaskRules.formatTime(t)).foregroundStyle(overdue ? W.danger : W.text2) }
+                    if let t = task.dueTime { Text(model.prefs.formatCalendarTime(t)).foregroundStyle(overdue ? W.danger : W.text2) }
                     if overdue { Text("Overdue").foregroundStyle(W.danger) }
                     if let p = task.priority { Text(p.label).foregroundStyle(W.priorityInk(p)) }
                     Text(task.listId.flatMap { id in model.lists.first { $0.id == id }?.displayName } ?? "General").foregroundStyle(W.text3)

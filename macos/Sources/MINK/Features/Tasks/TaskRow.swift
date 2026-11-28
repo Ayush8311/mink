@@ -111,7 +111,7 @@ struct TaskRowView: View {
                         .lineLimit(isEditing ? nil : 2)
                         .animation(.easeOut(duration: 0.2), value: done)
                 }
-                if due != nil || listName != nil || !task.notes.isEmpty {
+                if due != nil || listName != nil || !task.notes.isEmpty || !task.subtasks.isEmpty {
                     HStack(spacing: 8) {
                         if let due {
                             Label(due, systemImage: overdue ? "exclamationmark.circle" : (todayImplied && task.dueDate == model.today ? "clock" : "calendar"))
@@ -119,6 +119,7 @@ struct TaskRowView: View {
                                 .accessibilityLabel(overdue ? "Due \(due), overdue" : "Due \(due)")
                         }
                         if let listName { Label(listName, systemImage: "list.bullet").foregroundStyle(.secondary).lineLimit(1) }
+                        SubtaskProgressLabel(subtasks: task.subtasks)
                         if !task.notes.isEmpty { Image(systemName: "note.text").foregroundStyle(.tertiary).accessibilityLabel("Has notes") }
                     }
                     .font(.system(size: 11))
@@ -191,6 +192,8 @@ struct TaskMenu: View {
     var body: some View {
         Button("Edit") { withAnimation(.smooth(duration: 0.25)) { editing = task.id } }
         Button("Duplicate…") { model.duplicateTask(task, target: target) }
+        TaskChecklistActions(task: task)
+        AppleCalendarTaskAction(task: task)
         Button(task.isDone ? "Mark as Not Done" : "Mark as Done") { model.setTaskDone(task.id, !task.isDone) }
         if !task.isDone {
             Menu("Postpone") { PostponeItems(task: task, editing: $editing) }
